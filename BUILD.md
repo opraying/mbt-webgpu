@@ -1,30 +1,33 @@
-# Building `mbt-webgpu` (`opraying/webgpu`)
+# Build, Test & Packaging Guide (`opraying/webgpu`)
 
-## Prerequisites
+How to check, test, run examples, and package consumer SDKs for `opraying/webgpu` (`native + js`).
+Invariants live in [`AGENTS.md`](AGENTS.md).
 
-- MoonBit toolchain (`moon`, `moonfmt`, `moonrun`) on `PATH` (typically `$HOME/.moon/bin`).
-- Node.js (for `--target js` tests and `scripts/check-mbt-idioms.mjs`).
-- Prebuilt `wgpu-native` static library kit for native builds/tests.
+## 1. Prerequisites
 
-## `wgpu-native` Kit Resolution (`prebuild.mbtx`)
+- MoonBit toolchain (`moon` / `moonc` v0.10.22+).
+- Prebuilt `wgpu-native` static kit resolved via `WGPU_NATIVE_DIR`, `vendor/wgpu-native/<target>`, or `mbt-platforms/deps/wgpu-native/<target>`.
 
-`moon.mod` configures `"--moonbit-unstable-prebuild": "prebuild.mbtx"`. For native builds, `prebuild.mbtx` searches for `<target>/{include/webgpu/{webgpu.h,wgpu.h},lib/libwgpu_native.a}` in order:
+## 2. Unified CLI and Forced Recipes
 
-1. `$WGPU_NATIVE_DIR/<target>` (or `$WGPU_NATIVE_DIR` directly)
-2. `<repo-root>/vendor/wgpu-native/<target>`
-3. `<repo-root>/../../mbt-platforms/deps/wgpu-native/<target>`
-4. `$HOME/.cache/mbt-webgpu/wgpu-native/<target>`
-5. `$HOME/.cache/holt/wgpu-native/holt-wgpu30-589e6ca-extras/<target>`
+| Command | Role |
+| --- | --- |
+| `./scripts/webgpu-build.sh generate [Pkg ...] [--with-deps] [-j N] [--force] [--check]` | Generate/stamp hook. |
+| `./scripts/webgpu-build.sh check [Pkg ...]` | Run ONE `moon check --deny-warn --target native` and ONE `moon check --deny-warn --target js`. |
+| `./scripts/webgpu-build.sh test [args...]` | Run `moon test` on both `native` (real Metal/Vulkan/DX12 GPU) and `js`. |
+| `./scripts/webgpu-build.sh build <path>` / `run <path>` | `moon build` / `moon run` (`MOON_TARGET=native\|js`). |
+| `./scripts/webgpu-build.sh pack [--generate] [--check]` | Stage consumer tarball `_release/webgpu-<version>.tar.gz`. |
+| `./scripts/webgpu-build.sh publish-check` | Tree invariants, 0-warning dual-target check, and `.moonignore` archive check. |
+| `./scripts/webgpu-build.sh fmt` / `fmt-check` | Format / check MoonBit sources via `moonfmt`. |
 
-Supported native targets: `macos-aarch64`, `ios-aarch64`, `ios-aarch64-simulator`, `linux-aarch64`, `linux-x86_64`, `android-aarch64`, `windows-x86_64-msvc`.
-
-## Unified Build CLI
-
-```bash
-./scripts/webgpu-build.sh check           # native + js (--deny-warn)
-./scripts/webgpu-build.sh test            # debug tests (native + js)
-./scripts/webgpu-build.sh test --release  # release tests (native + js)
-./scripts/webgpu-build.sh pack --check    # build & verify consumer SDK tarball
-./scripts/test-sdk-consumer.sh            # standalone consumer app (native + js)
-./scripts/ci.sh                           # full CI verification
-```
+| # | Situation | Command |
+| --- | --- | --- |
+| **R1** | Stamp one package | `./scripts/webgpu-build.sh generate <Pkg> --with-deps` then `check` |
+| **R2** | Stamp all packages | `./scripts/webgpu-build.sh generate` then `check` |
+| **R3** | 0-warning dual-target check | `./scripts/webgpu-build.sh check` |
+| **R4** | Runtime tests | `./scripts/webgpu-build.sh test` or `test --release` |
+| **R5** | Tree, fmt, publish check | `./scripts/check-tree.sh` and `./scripts/webgpu-build.sh publish-check` |
+| **R6** | Full CI gate, once | `./scripts/ci.sh` |
+| **R7** | Consumer tarball & workspace smoke | `./scripts/webgpu-build.sh pack --check` and `./scripts/test-sdk-consumer.sh` |
+| **R14** | Force generate hook | `./scripts/webgpu-build.sh generate --force` |
+| **R15** | Targeted generate hook | `./scripts/webgpu-build.sh generate <Pkg>` |
