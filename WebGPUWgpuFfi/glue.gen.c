@@ -7,8 +7,8 @@
 #include <string.h>
 
 #include "moonbit.h"
-#include <webgpu/webgpu.h>
-#include <webgpu/wgpu.h>
+#include "include/webgpu/webgpu.h"
+#include "include/webgpu/wgpu.h"
 
 #if defined(_WIN32)
 #include <windows.h>
