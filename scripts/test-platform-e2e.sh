@@ -164,8 +164,8 @@ else:
   local out
   out="$(xcrun simctl spawn "${udid}" "${exe}" "metal_host.mbt:0-1")"
   echo "${out}"
-  if ! printf '%s\n' "${out}" | grep -q '"ok":true.*"passed":16.*"failed":0'; then
-    echo "error: iOS Simulator E2E did not report 16/16 ok" >&2
+  if ! printf '%s\n' "${out}" | grep -q '"ok":true.*"passed":17.*"failed":0'; then
+    echo "error: iOS Simulator E2E did not report 17/17 ok" >&2
     exit 1
   fi
 }
@@ -351,11 +351,11 @@ try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
 
 console.log("win32-edge-js:", raw);
 const data = JSON.parse(raw);
-if (!(data.ok === true && data.backend === "webgpu" && data.passed === 16 && data.failed === 0)) {
+if (!(data.ok === true && data.backend === "webgpu" && data.passed === 17 && data.failed === 0)) {
   console.error("ERROR: Edge JS E2E failed:", raw);
   process.exit(1);
 }
-console.log("win32-edge-js: PASS (16/16)");
+console.log("win32-edge-js: PASS (17/17)");
 process.exit(0);
 JSEOF
 

@@ -179,6 +179,12 @@ pub fn bridge_validate_frame_batch(Bytes) -> Int32
 
 pub fn bucket_region_px(UInt32) -> UInt32
 
+pub fn bytes_to_f32_array(BytesView) -> Array[Float]
+
+pub fn bytes_to_i32_array(BytesView) -> Array[Int32]
+
+pub fn bytes_to_u32_array(BytesView) -> Array[UInt32]
+
 pub fn color_attachment(GpuTextureView, resolve_target? : GpuTextureView, load? : LoadOp, store? : StoreOp, clear? : Color) -> ColorAttachment
 
 pub fn command_label(PassCommand) -> String
@@ -205,7 +211,11 @@ pub fn error_json(String) -> String
 
 pub fn[E : GpuExecutor] execute_frame_batch(GpuState, E, BytesView) -> @json.Json raise GpuError
 
+pub fn f32_array_to_bytes(ArrayView[Float]) -> Bytes
+
 pub let gpu_ops : Array[String]
+
+pub fn i32_array_to_bytes(ArrayView[Int32]) -> Bytes
 
 pub fn limits_json(GpuLimits) -> @json.Json
 
@@ -220,6 +230,10 @@ pub fn run_async_task(async () -> Unit noraise) -> Unit
 pub fn scan_entry_points(String) -> ShaderEntryPoints
 
 pub fn timestamp_writes(GpuQuerySet, beginning_of_pass_write_index? : UInt32, end_of_pass_write_index? : UInt32) -> TimestampWrites
+
+pub fn u16_array_to_bytes(ArrayView[UInt16]) -> Bytes
+
+pub fn u32_array_to_bytes(ArrayView[UInt32]) -> Bytes
 
 pub fn version() -> String
 
@@ -706,12 +720,16 @@ pub(all) enum FrontFace {
 }
 
 pub struct GpuBindGroup {
+  device : GpuDevice
   handle : UInt32
 }
+pub fn GpuBindGroup::release(Self) -> Unit
 
 pub struct GpuBindGroupLayout {
+  device : GpuDevice
   handle : UInt32
 }
+pub fn GpuBindGroupLayout::release(Self) -> Unit
 
 pub struct GpuBuffer {
   device : GpuDevice
@@ -724,6 +742,8 @@ pub fn GpuBuffer::destroy(Self) -> Unit
 pub fn GpuBuffer::read(Self, offset? : UInt64, size? : UInt64) -> Bytes raise GpuError
 pub fn GpuBuffer::read_async(Self, offset? : UInt64, size? : UInt64) -> GpuPendingRead raise GpuError
 pub async fn GpuBuffer::read_async_bytes(Self, offset? : UInt64, size? : UInt64) -> Bytes raise GpuError
+pub fn GpuBuffer::size(Self) -> UInt64
+pub fn GpuBuffer::usage(Self) -> UInt32
 pub fn GpuBuffer::write(Self, BytesView, offset? : UInt64) -> Unit raise GpuError
 
 pub struct GpuCanvasContext {
@@ -737,15 +757,21 @@ pub struct GpuCanvasContext {
   mut view_formats : Array[TextureFormat]
   mut generation : UInt32
   mut configured : Bool
+  mut alpha_opaque : Bool
+  mut preserve_drawing_buffer : Bool
 }
+pub fn GpuCanvasContext::alpha_opaque(Self) -> Bool
 pub fn GpuCanvasContext::configure(Self, width~ : UInt32, height~ : UInt32, format? : TextureFormat, usage? : UInt32, view_formats? : ArrayView[TextureFormat]) -> Unit raise GpuError
 pub fn GpuCanvasContext::format(Self) -> TextureFormat
 pub fn GpuCanvasContext::get_current_texture_view(Self, desc? : TextureViewDescriptor) -> GpuTextureView raise GpuError
 pub fn GpuCanvasContext::height(Self) -> UInt32
 pub fn GpuCanvasContext::node_id(Self) -> Int32
+pub fn GpuCanvasContext::preserve_drawing_buffer(Self) -> Bool
 pub async fn GpuCanvasContext::read_rgba8_async(Self) -> Bytes raise GpuError
 pub fn GpuCanvasContext::read_rgba8_begin(Self) -> GpuPendingRead raise GpuError
 pub fn GpuCanvasContext::region_handle(Self) -> UInt32
+pub fn GpuCanvasContext::set_alpha_opaque(Self, Bool) -> Unit raise GpuError
+pub fn GpuCanvasContext::set_preserve_drawing_buffer(Self, Bool) -> Unit
 pub fn GpuCanvasContext::unconfigure(Self) -> Unit
 pub fn GpuCanvasContext::width(Self) -> UInt32
 
@@ -788,6 +814,7 @@ pub struct GpuComputePipeline {
   handle : UInt32
 }
 pub fn GpuComputePipeline::get_bind_group_layout(Self, UInt32) -> GpuBindGroupLayout raise GpuError
+pub fn GpuComputePipeline::release(Self) -> Unit
 
 pub struct GpuContext {
   device : GpuDevice
@@ -805,9 +832,12 @@ pub struct GpuDevice {
   mut next_region : UInt32
   mut submit_serial : UInt64
 }
+pub fn GpuDevice::adapter_info(Self) -> AdapterInfo
+pub fn GpuDevice::backend(Self) -> String
 pub fn GpuDevice::create_bind_group(Self, GpuBindGroupLayout, ArrayView[BindGroupEntry], label? : String) -> GpuBindGroup raise GpuError
 pub fn GpuDevice::create_bind_group_layout(Self, ArrayView[BindGroupLayoutEntry], label? : String) -> GpuBindGroupLayout raise GpuError
 pub fn GpuDevice::create_buffer(Self, size~ : UInt64, usage~ : UInt32, label? : String) -> GpuBuffer raise GpuError
+pub fn GpuDevice::create_buffer_init(Self, BytesView, usage~ : UInt32, label? : String) -> GpuBuffer raise GpuError
 pub fn GpuDevice::create_command_encoder(Self, label? : String) -> GpuCommandEncoder raise GpuError
 pub fn GpuDevice::create_compute_pipeline(Self, layout? : GpuPipelineLayout, GpuShaderModule, entry_point? : String, label? : String) -> GpuComputePipeline raise GpuError
 pub fn GpuDevice::create_pipeline_layout(Self, ArrayView[GpuBindGroupLayout], label? : String) -> GpuPipelineLayout raise GpuError
@@ -818,12 +848,16 @@ pub fn GpuDevice::create_sampler(Self, address_mode_u? : AddressMode, address_mo
 pub fn GpuDevice::create_shader_module(Self, String, label? : String) -> GpuShaderModule raise GpuError
 pub fn GpuDevice::create_texture(Self, width~ : UInt32, height~ : UInt32, format~ : TextureFormat, usage~ : UInt32, depth_or_array_layers? : UInt32, dimension? : TextureDimension, mip_level_count? : UInt32, sample_count? : UInt32, view_formats? : ArrayView[TextureFormat], label? : String) -> GpuTexture raise GpuError
 pub fn GpuDevice::facts(Self) -> DeviceFacts
+pub fn GpuDevice::features(Self) -> Array[String]
 pub fn GpuDevice::get_canvas_context(Self, Int32, width~ : UInt32, height~ : UInt32, format? : TextureFormat, usage? : UInt32, view_formats? : ArrayView[TextureFormat]) -> GpuCanvasContext raise GpuError
+pub fn GpuDevice::has_feature(Self, String) -> Bool
+pub fn GpuDevice::limits(Self) -> GpuLimits
 pub fn GpuDevice::map_read_begin(Self, GpuBuffer, offset? : UInt64, size? : UInt64) -> GpuPendingRead raise GpuError
 pub fn GpuDevice::new(&GpuExecutor) -> Self
 pub fn GpuDevice::poll(Self) -> Unit
 pub fn GpuDevice::pop_error_scope(Self) -> Array[GpuErrorReport]
 pub async fn GpuDevice::pop_error_scope_async(Self) -> Array[GpuErrorReport] noraise
+pub fn GpuDevice::preferred_canvas_format(Self) -> TextureFormat
 pub fn GpuDevice::push_error_scope(Self) -> Unit
 pub fn GpuDevice::read_buffer(Self, GpuBuffer, offset? : UInt64, size? : UInt64) -> Bytes raise GpuError
 pub fn GpuDevice::read_texture_rgba8(Self, GpuTexture) -> Bytes raise GpuError
@@ -891,8 +925,10 @@ pub fn GpuPendingRead::poll(Self) -> MapReadStatus
 pub async fn GpuPendingRead::wait(Self) -> Bytes raise GpuError
 
 pub struct GpuPipelineLayout {
+  device : GpuDevice
   handle : UInt32
 }
+pub fn GpuPipelineLayout::release(Self) -> Unit
 
 pub struct GpuQuerySet {
   device : GpuDevice
@@ -900,7 +936,9 @@ pub struct GpuQuerySet {
   type_ : QueryType
   count : UInt32
 }
+pub fn GpuQuerySet::count(Self) -> UInt32
 pub fn GpuQuerySet::destroy(Self) -> Unit
+pub fn GpuQuerySet::type_(Self) -> QueryType
 
 pub struct GpuRenderBundle {
   // private fields
@@ -952,6 +990,7 @@ pub struct GpuRenderPipeline {
   handle : UInt32
 }
 pub fn GpuRenderPipeline::get_bind_group_layout(Self, UInt32) -> GpuBindGroupLayout raise GpuError
+pub fn GpuRenderPipeline::release(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum GpuRequest {
@@ -1004,9 +1043,11 @@ pub(all) enum GpuRequest {
 }
 
 pub struct GpuSampler {
+  device : GpuDevice
   handle : UInt32
 }
 pub fn GpuSampler::as_binding(Self) -> BindingResource
+pub fn GpuSampler::release(Self) -> Unit
 
 pub struct GpuShaderModule {
   device : GpuDevice
@@ -1014,6 +1055,7 @@ pub struct GpuShaderModule {
 }
 pub fn GpuShaderModule::compilation_info(Self) -> Array[CompilationMessage]
 pub async fn GpuShaderModule::compilation_info_async(Self) -> Array[CompilationMessage] noraise
+pub fn GpuShaderModule::release(Self) -> Unit
 
 pub struct GpuState {
   mut facts : DeviceFacts?
@@ -1074,13 +1116,26 @@ pub struct GpuTexture {
   handle : UInt32
   width : UInt32
   height : UInt32
+  depth_or_array_layers : UInt32
+  dimension : TextureDimension
+  mip_level_count : UInt32
+  sample_count : UInt32
   format : TextureFormat
+  usage : UInt32
 }
 pub fn GpuTexture::create_view(Self, desc? : TextureViewDescriptor) -> GpuTextureView raise GpuError
+pub fn GpuTexture::depth_or_array_layers(Self) -> UInt32
 pub fn GpuTexture::destroy(Self) -> Unit
+pub fn GpuTexture::dimension(Self) -> TextureDimension
+pub fn GpuTexture::format(Self) -> TextureFormat
+pub fn GpuTexture::height(Self) -> UInt32
+pub fn GpuTexture::mip_level_count(Self) -> UInt32
 pub fn GpuTexture::read_rgba8(Self) -> Bytes raise GpuError
 pub async fn GpuTexture::read_rgba8_async(Self, mip_level? : UInt32, array_layer? : UInt32, width? : UInt32, height? : UInt32) -> Bytes raise GpuError
 pub fn GpuTexture::read_rgba8_begin(Self, mip_level? : UInt32, array_layer? : UInt32, width? : UInt32, height? : UInt32) -> GpuPendingRead raise GpuError
+pub fn GpuTexture::sample_count(Self) -> UInt32
+pub fn GpuTexture::usage(Self) -> UInt32
+pub fn GpuTexture::width(Self) -> UInt32
 
 pub struct GpuTextureView {
   device : GpuDevice
@@ -1692,6 +1747,14 @@ pub(open) trait GpuExecutor {
   fn queue_submit(Self, Array[UInt32], UInt64) -> Unit
   fn completed_serial(Self) -> UInt64
   fn present_frame(Self) -> Unit
+  fn release_shader(Self, UInt32) -> Unit = _
+  fn release_sampler(Self, UInt32) -> Unit = _
+  fn release_bind_group_layout(Self, UInt32) -> Unit = _
+  fn release_pipeline_layout(Self, UInt32) -> Unit = _
+  fn release_bind_group(Self, UInt32) -> Unit = _
+  fn release_render_pipeline(Self, UInt32) -> Unit = _
+  fn release_compute_pipeline(Self, UInt32) -> Unit = _
+  fn region_set_preserve_drawing_buffer(Self, UInt32, Bool) -> Unit = _
 }
 
 pub(open) trait GpuSurfaceHost {

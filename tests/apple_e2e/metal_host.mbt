@@ -93,7 +93,7 @@ pub impl @gpu.GpuSurfaceHost for MetalLayerHost with fn present_readback(
 }
 
 ///|
-test "Apple Metal + real CAMetalLayer runs full 16/16 W3C WebGPU conformance suite" {
+test "Apple Metal + real CAMetalLayer runs full 17/17 W3C WebGPU conformance suite" {
   let host = MetalLayerHost::new([(1, 16U, 16U), (2, 16U, 16U)])
   let runtime = @native.WgpuRuntime::new(host)
   defer runtime.destroy()
@@ -110,7 +110,7 @@ test "Apple Metal + real CAMetalLayer runs full 16/16 W3C WebGPU conformance sui
   if !summary.is_ok() {
     fail("apple native conformance failed: " + summary.to_json_string())
   }
-  assert_eq(summary.passed, 16)
+  assert_eq(summary.passed, 17)
   assert_eq(summary.failed, 0)
 
   // Also explicitly verify direct CAMetalLayer swapchain path (":direct").

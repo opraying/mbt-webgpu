@@ -341,6 +341,12 @@ pub async fn run_conformance_suite(
       "16_error_scopes_compilation_and_canvas_surfaces",
       async fn() { case_16_errors_and_canvas(ctx, canvas_nodes~, on_resize~) },
     ),
+    (
+      "17_lifecycle_typed_buffers_and_surface_modes",
+      async fn() {
+        case_17_lifecycle_typed_and_surface(ctx, canvas_nodes~, on_resize~)
+      },
+    ),
   ]
   for entry in suites {
     let (name, body) = entry
@@ -372,7 +378,7 @@ pub fn run_conformance_blocking(
     None =>
       {
         backend: ctx.facts().backend,
-        total: 16,
+        total: 17,
         passed: 0,
         failed: 1,
         failures: [

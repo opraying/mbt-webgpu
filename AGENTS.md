@@ -1,6 +1,6 @@
 # webgpu (`mbt-webgpu`)
 
-Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`, `0.4.0`): `WebGPU` (`native+js`, zero FFI), `WebGPUWgpuFfi` + `WebGPUNative` (`native` over `wgpu-native`), and `WebGPUBrowser` (`js` over `opraying/js/WebGPU`).
+Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`, `0.5.0`): `WebGPU` (`native+js`, zero FFI), `WebGPUWgpuFfi` + `WebGPUNative` (`native` over `wgpu-native`), and `WebGPUBrowser` (`js` over `opraying/js/WebGPU`).
 
 ## Layout
 

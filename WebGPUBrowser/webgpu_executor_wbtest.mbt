@@ -557,3 +557,83 @@ test "WebGpuExecutor offscreen region reconfigure destroys old texture and confi
   canvas.unconfigure()
   assert_eq(js_check_offscreen_reconfigure_assertions(log), "ok")
 }
+
+///|
+test "0.5.0 WebGpuExecutor release_* and destroy() clean maps, plus fast RGBA8/FP16 conversion" {
+  let env = make_mock_webgpu_env()
+  let device : @WebGPU.GPUDevice = @JsRuntime.identity(
+    js_get_prop(env, "device"),
+  )
+  let exec = WebGpuExecutor::new(device)
+  let ctx = @gpu.GpuContext::new(exec)
+  let dev = ctx.device()
+
+  let buf = dev.create_buffer_init(
+    @gpu.u32_array_to_bytes([1U, 2U, 3U, 4U])[:],
+    usage=@gpu.BUFFER_USAGE_STORAGE,
+  )
+  let shader = dev.create_shader_module(
+    "@compute @workgroup_size(1) fn main() {}",
+  )
+  let sampler = dev.create_sampler()
+  let bgl = dev.create_bind_group_layout([])
+  let pl = dev.create_pipeline_layout([bgl])
+  let bg = dev.create_bind_group(bgl, [])
+  let rp = dev.create_render_pipeline(layout=pl, shader)
+  let cp = dev.create_compute_pipeline(layout=pl, shader)
+  assert_eq(exec.shaders.length(), 1)
+  assert_eq(exec.samplers.length(), 1)
+  assert_eq(exec.bind_group_layouts.length(), 1)
+  assert_eq(exec.pipeline_layouts.length(), 1)
+  assert_eq(exec.bind_groups.length(), 1)
+  assert_eq(exec.render_pipelines.length(), 1)
+  assert_eq(exec.compute_pipelines.length(), 1)
+
+  bg.release()
+  rp.release()
+  cp.release()
+  pl.release()
+  bgl.release()
+  sampler.release()
+  shader.release()
+  assert_eq(exec.shaders.length(), 0)
+  assert_eq(exec.samplers.length(), 0)
+  assert_eq(exec.bind_group_layouts.length(), 0)
+  assert_eq(exec.pipeline_layouts.length(), 0)
+  assert_eq(exec.bind_groups.length(), 0)
+  assert_eq(exec.render_pipelines.length(), 0)
+  assert_eq(exec.compute_pipelines.length(), 0)
+
+  // Fast RGBA8 zero-copy & integer FP16 conversion.
+  let raw_rgba = b"\x01\x02\x03\x04\x05\x06\x07\x08"
+  assert_eq(
+    js_convert_rows_to_rgba8(
+      raw_rgba,
+      @gpu.TextureFormat::RGBA8Unorm,
+      2U,
+      1U,
+      8U,
+      false,
+    ),
+    raw_rgba,
+  )
+  let f16_raw = b"\x00\x00\x00\x34\x00\x38\x00\x3a\x00\x3c\x00\x40\x00\xbc\x00\x7e"
+  assert_eq(
+    js_convert_rows_to_rgba8(
+      f16_raw,
+      @gpu.TextureFormat::RGBA16Float,
+      2U,
+      1U,
+      16U,
+      false,
+    ),
+    b"\x00\x40\x80\xbf\xff\xff\x00\x00",
+  )
+
+  // destroy() clears all remaining live buffers/maps cleanly.
+  ignore(buf)
+  assert_eq(exec.buffers.length(), 1)
+  exec.destroy()
+  assert_eq(exec.buffers.length(), 0)
+  assert_eq(exec.regions.length(), 0)
+}

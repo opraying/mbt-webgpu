@@ -7,6 +7,7 @@ priv struct WebRegionSlot {
   context : @WebGPU.GPUCanvasContext?
   format : @gpu.TextureFormat
   alpha_opaque : Bool
+  mut preserve_drawing_buffer : Bool
 }
 
 ///|
@@ -426,6 +427,9 @@ pub fn WebGpuExecutor::execute_hgp1_bytes(
 }
 
 ///|
+/// Unsubscribe device events, destroy all tracked browser GPU buffers,
+/// textures, query sets, staging buffers, and canvas contexts, clear handle
+/// maps, and destroy the underlying `GPUDevice`.
 pub fn WebGpuExecutor::dispose(self : WebGpuExecutor) -> Unit {
   match self.uncaptured_sub {
     Some(sub) => {
@@ -434,6 +438,73 @@ pub fn WebGpuExecutor::dispose(self : WebGpuExecutor) -> Unit {
     }
     None => ()
   }
+  for _, slot in self.maps {
+    match slot.staging {
+      Some(st) => st.destroy() catch { _ => () }
+      None => ()
+    }
+    slot.staging = None
+  }
+  self.maps.clear()
+  for _, slot in self.regions {
+    match slot.texture {
+      Some(t) => t.destroy() catch { _ => () }
+      None => ()
+    }
+    match slot.context {
+      Some(ctx) => {
+        let _ = ctx.as_any().call_method("unconfigure", []) catch {
+            _ => @JsRuntime.undefined()
+          }
+      }
+      None => ()
+    }
+  }
+  self.regions.clear()
+  for _, b in self.buffers {
+    b.destroy() catch {
+      _ => ()
+    }
+  }
+  self.buffers.clear()
+  for _, t in self.textures {
+    t.destroy() catch {
+      _ => ()
+    }
+  }
+  self.textures.clear()
+  self.texture_formats.clear()
+  for _, qs in self.query_sets {
+    let _ = qs.as_any().call_method("destroy", []) catch {
+        _ => @JsRuntime.undefined()
+      }
+  }
+  self.query_sets.clear()
+  self.views.clear()
+  self.view_formats.clear()
+  self.samplers.clear()
+  self.shaders.clear()
+  self.compilation_infos.clear()
+  self.bind_group_layouts.clear()
+  self.pipeline_layouts.clear()
+  self.bind_groups.clear()
+  self.render_pipelines.clear()
+  self.compute_pipelines.clear()
+  self.encoders.clear()
+  self.command_buffers.clear()
+  self.scope_reads.clear()
+  self.comp_reads.clear()
+  self.surface_contexts.clear()
+  let _ = self.device.as_any().call_method("destroy", []) catch {
+      _ => @JsRuntime.undefined()
+    }
+}
+
+///|
+/// Destroy all browser GPU resources owned by this executor and the underlying
+/// `GPUDevice` (alias for `dispose` matching `WgpuExecutor::destroy`).
+pub fn WebGpuExecutor::destroy(self : WebGpuExecutor) -> Unit {
+  self.dispose()
 }
 
 ///|
@@ -679,19 +750,22 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_allocate(
       tex_opt = Some(t)
     }
   }
-  match self.regions.get(region) {
-    Some(old) =>
+  let prev_preserve = match self.regions.get(region) {
+    Some(old) => {
       match old.texture {
         Some(t) => t.destroy() catch { _ => () }
         None => ()
       }
-    None => ()
+      old.preserve_drawing_buffer
+    }
+    None => true
   }
   self.regions.set(region, {
     texture: tex_opt,
     context: ctx_opt,
     format: desc.format,
     alpha_opaque: desc.alpha_opaque,
+    preserve_drawing_buffer: prev_preserve,
   })
 }
 
@@ -828,4 +902,15 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn read_region_pixel(
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn present_frame(_self) {
   ()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_set_preserve_drawing_buffer(
+  self,
+  region,
+  preserve,
+) {
+  if self.regions.get(region) is Some(slot) {
+    slot.preserve_drawing_buffer = preserve
+  }
 }

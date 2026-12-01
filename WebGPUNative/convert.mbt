@@ -595,52 +595,79 @@ fn to_rgba8(
   alpha_opaque : Bool,
 ) -> Bytes {
   let count = (width * height).reinterpret_as_int()
-  let out = Array::make(count * 4, b'\x00')
-  let bpp = bytes_per_texel(format).reinterpret_as_int()
-  for i in 0..<count {
-    let at = i * bpp
-    let (r, g, b, a) = match format {
-      BGRA8Unorm | BGRA8UnormSrgb =>
-        (texels[at + 2], texels[at + 1], texels[at], texels[at + 3])
-      RGBA16Float =>
-        (
-          half_to_byte(texels, at),
-          half_to_byte(texels, at + 2),
-          half_to_byte(texels, at + 4),
-          half_to_byte(texels, at + 6),
-        )
-      _ if bpp >= 4 =>
-        (texels[at], texels[at + 1], texels[at + 2], texels[at + 3])
-      _ => (texels[at], texels[at], texels[at], b'\xff')
+  let out_len = count * 4
+  if !alpha_opaque && texels.length() == out_len {
+    match format {
+      RGBA8Unorm | RGBA8UnormSrgb => return texels
+      _ => ()
     }
-    out[i * 4] = r
-    out[i * 4 + 1] = g
-    out[i * 4 + 2] = b
-    out[i * 4 + 3] = if alpha_opaque { b'\xff' } else { a }
   }
-  Bytes::from_array(out[:])
+  let out = FixedArray::make(out_len, b'\x00')
+  let bpp = bytes_per_texel(format).reinterpret_as_int()
+  match format {
+    BGRA8Unorm | BGRA8UnormSrgb =>
+      for i in 0..<count {
+        let at = i * 4
+        out[at] = texels[at + 2]
+        out[at + 1] = texels[at + 1]
+        out[at + 2] = texels[at]
+        out[at + 3] = if alpha_opaque { b'\xff' } else { texels[at + 3] }
+      }
+    RGBA16Float =>
+      for i in 0..<count {
+        let at = i * 8
+        let dst = i * 4
+        out[dst] = half_to_byte(texels, at)
+        out[dst + 1] = half_to_byte(texels, at + 2)
+        out[dst + 2] = half_to_byte(texels, at + 4)
+        out[dst + 3] = if alpha_opaque {
+          b'\xff'
+        } else {
+          half_to_byte(texels, at + 6)
+        }
+      }
+    _ if bpp >= 4 =>
+      for i in 0..<count {
+        let at = i * bpp
+        let dst = i * 4
+        out[dst] = texels[at]
+        out[dst + 1] = texels[at + 1]
+        out[dst + 2] = texels[at + 2]
+        out[dst + 3] = if alpha_opaque { b'\xff' } else { texels[at + 3] }
+      }
+    _ =>
+      for i in 0..<count {
+        let v = texels[i * bpp]
+        let dst = i * 4
+        out[dst] = v
+        out[dst + 1] = v
+        out[dst + 2] = v
+        out[dst + 3] = b'\xff'
+      }
+  }
+  out.unsafe_reinterpret_as_bytes()
 }
 
 ///|
-/// An IEEE half at `at` (little-endian), clamped to 0..1 and scaled to 0..255.
+/// An IEEE binary16 half at `at` (little-endian), clamped to 0..1 and scaled to
+/// 0..255 using pure integer bit operations (zero `libm` calls).
 fn half_to_byte(bytes : Bytes, at : Int32) -> Byte {
   let bits = bytes[at].to_int() | (bytes[at + 1].to_int() << 8)
-  let sign = (bits >> 15) & 1
+  if (bits & 0x8000) != 0 {
+    return b'\x00'
+  }
   let exponent = (bits >> 10) & 0x1f
   let mantissa = bits & 0x3ff
-  let value = if exponent == 0 {
-    mantissa.to_double() / 1024.0 * @math.pow(2.0, -14.0)
-  } else if exponent == 31 {
-    if mantissa == 0 {
-      1.0e300
-    } else {
-      0.0
-    }
-  } else {
-    (1.0 + mantissa.to_double() / 1024.0) *
-    @math.pow(2.0, (exponent - 15).to_double())
+  if exponent == 31 {
+    return if mantissa != 0 { b'\x00' } else { b'\xff' }
   }
-  let value = if sign == 1 { 0.0 } else { value }
-  let clamped = if value > 1.0 { 1.0 } else { value }
-  (clamped * 255.0 + 0.5).to_int().to_byte()
+  if exponent >= 15 {
+    return b'\xff'
+  }
+  if exponent <= 5 {
+    return b'\x00'
+  }
+  let sig = 1024 | mantissa
+  let shift = 25 - exponent
+  ((sig * 255 + (1 << (shift - 1))) >> shift).to_byte()
 }

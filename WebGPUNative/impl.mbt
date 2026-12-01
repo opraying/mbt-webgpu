@@ -449,6 +449,16 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_buffer(
 }
 
 ///|
+fn bytes_view_to_bytes_fast(data : BytesView) -> Bytes {
+  let backing = data.data()
+  if data.start_offset() == 0 && data.length() == backing.length() {
+    backing
+  } else {
+    data.to_owned()
+  }
+}
+
+///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_buffer(
   self,
   handle,
@@ -458,7 +468,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_buffer(
   self.queue.write_buffer(
     lookup(self.buffers, handle, "buffer"),
     offset,
-    data.to_owned(),
+    bytes_view_to_bytes_fast(data),
   )
 }
 
@@ -482,11 +492,16 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_buffer(
   }
   let source = lookup(self.buffers, handle, "buffer")
   let (aligned_offset, lead, aligned_size) = align_copy_range(offset, size)
-  let staging = self.staging_buffer(aligned_size, "webgpu readBuffer")
-  defer {
+  let (staging, cap) = self.acquire_staging_buffer(
+    aligned_size, "webgpu readBuffer",
+  )
+  let mut recyclable = false
+  defer (if recyclable {
+    self.recycle_staging_buffer(staging, cap)
+  } else {
     staging.destroy()
     staging.release()
-  }
+  })
   let encoder = created(
     self.device.create_command_encoder(),
     "create_command_encoder",
@@ -496,13 +511,15 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_buffer(
   )
   self.submit_encoder(encoder)
   match staging.map_read_sync(self.device, size=aligned_size) {
-    Ok(bytes) =>
+    Ok(bytes) => {
+      recyclable = true
       if lead == 0UL && aligned_size == size {
         bytes
       } else {
         let start = lead.to_int()
         bytes[start:start + size.to_int()].to_owned()
       }
+    }
     Err(message) => gpu_fail("readBuffer: \{message}")
   }
 }
@@ -528,7 +545,9 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
   }
   let source = lookup(self.buffers, buffer, "buffer")
   let (aligned_offset, lead, aligned_size) = align_copy_range(offset, size)
-  let staging = self.staging_buffer(aligned_size, "webgpu mapAsync")
+  let (staging, cap) = self.acquire_staging_buffer(
+    aligned_size, "webgpu mapAsync",
+  )
   let mut registered = false
   defer (if !registered {
     staging.destroy()
@@ -543,7 +562,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
   )
   self.submit_encoder(encoder)
   let slot : MapSlot = {
-    staging: Some(staging),
+    staging: Some((staging, cap)),
     size: aligned_size,
     lead,
     len: size,
@@ -572,9 +591,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_poll(self, id) {
     1 => {
       if slot.bytes is None {
         match slot.staging {
-          Some(staging) => {
+          Some((staging, cap)) => {
             let bytes = staging.copy_mapped_range(0, slot.size)
             staging.unmap()
+            slot.staging = None
+            self.recycle_staging_buffer(staging, cap)
             match bytes {
               Some(raw) => {
                 let sliced = if slot.lead == 0UL && slot.len == slot.size {
@@ -607,7 +628,8 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_poll(self, id) {
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_cancel(self, id) {
   guard self.maps.get(id) is Some(slot) else { return }
   self.maps.remove(id)
-  if slot.staging is Some(staging) {
+  if slot.staging is Some((staging, _)) {
+    slot.staging = None
     staging.destroy()
     staging.release()
   }
@@ -713,23 +735,30 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_texture(
   let dst_row = (src_row + 255) / 256 * 256
   let total_rows = (desc.height * layers).reinterpret_as_int()
   let upload = if dst_row == src_row {
-    data.to_owned()
+    bytes_view_to_bytes_fast(data)
   } else {
     let src = src_row.reinterpret_as_int()
     let dst = dst_row.reinterpret_as_int()
-    let out = Array::make(dst * total_rows, b'\x00')
+    let out = FixedArray::make(dst * total_rows, b'\x00')
+    let backing = data.data()
+    let base_off = data.start_offset()
     let data_len = data.length()
     for row in 0..<total_rows {
       let row_start = row * src
       if row_start < data_len {
         let avail = data_len - row_start
         let copy_len = if src < avail { src } else { avail }
-        for i in 0..<copy_len {
-          out[row * dst + i] = data[row_start + i]
+        if copy_len > 0 {
+          out.blit_from_bytes(
+            row * dst,
+            backing,
+            base_off + row_start,
+            copy_len,
+          )
         }
       }
     }
-    Bytes::from_array(out[:])
+    out.unsafe_reinterpret_as_bytes()
   }
   self.queue.write_texture(
     @webgpu.TexelCopyTextureInfo::new(
@@ -1384,6 +1413,9 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn queue_submit(
       completed.val = serial
     }
   })
+  // Non-blocking poll drains completed work-done callbacks so pure compute loops
+  // never accumulate unbounded callback closures or C event nodes.
+  let _ = self.device.poll(false)
 }
 
 ///|
@@ -1394,4 +1426,91 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn completed_serial(self) {
 ///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn present_frame(self) {
   WgpuExecutor::present_frame(self)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_shader(self, handle) {
+  if self.shaders.get(handle) is Some(module_) {
+    self.shaders.remove(handle)
+    module_.release()
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_sampler(self, handle) {
+  if self.samplers.get(handle) is Some(sampler) {
+    self.samplers.remove(handle)
+    sampler.release()
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_bind_group_layout(
+  self,
+  handle,
+) {
+  if self.bind_group_layouts.get(handle) is Some(layout) {
+    self.bind_group_layouts.remove(handle)
+    layout.release()
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_pipeline_layout(
+  self,
+  handle,
+) {
+  if self.pipeline_layouts.get(handle) is Some(layout) {
+    self.pipeline_layouts.remove(handle)
+    layout.release()
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_bind_group(
+  self,
+  handle,
+) {
+  if self.bind_groups.get(handle) is Some(group) {
+    self.bind_groups.remove(handle)
+    self.surface_groups.remove(handle)
+    self.storage_group_regions.remove(handle)
+    group.release()
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_render_pipeline(
+  self,
+  handle,
+) {
+  if self.render_pipelines.get(handle) is Some(pipeline) {
+    self.render_pipelines.remove(handle)
+    pipeline.release()
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_compute_pipeline(
+  self,
+  handle,
+) {
+  if self.compute_pipelines.get(handle) is Some(pipeline) {
+    self.compute_pipelines.remove(handle)
+    pipeline.release()
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn region_set_preserve_drawing_buffer(
+  self,
+  region,
+  preserve,
+) {
+  if self.regions.get(region) is Some(slot) {
+    slot.preserve_drawing_buffer = preserve
+    if !preserve && slot.surface is Some(surface) {
+      release_snapshot(surface)
+    }
+  }
 }

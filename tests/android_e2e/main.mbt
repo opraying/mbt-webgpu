@@ -2,7 +2,7 @@
 /// Android `android-aarch64` NDK E2E binary & `ANativeWindow` surface host.
 /// Wires `ANativeWindow*` pointers (from `opraying/jni/JniRuntime::native_window_from_surface`
 /// or NDK Java/Kotlin Activity callbacks) into `GpuSurfaceSource::AndroidNativeWindow`
-/// and runs the full 16/16 W3C WebGPU conformance suite against real Android
+/// and runs the full 17/17 W3C WebGPU conformance suite against real Android
 /// Vulkan via `WgpuRuntime`.
 
 ///|
@@ -96,8 +96,8 @@ fn main {
     host.resize(id, w, h)
   })
   println("android-native: " + summary.to_json_string())
-  if !summary.is_ok() || summary.passed != 16 || summary.failed != 0 {
+  if !summary.is_ok() || summary.passed != 17 || summary.failed != 0 {
     abort("android-e2e conformance failed: " + summary.to_json_string())
   }
-  println("android-e2e: ok (16/16)")
+  println("android-e2e: ok (17/17)")
 }

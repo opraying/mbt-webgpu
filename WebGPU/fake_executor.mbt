@@ -753,3 +753,66 @@ pub fn FakeExecutor::set_compilation_messages(
 ) -> Unit {
   self.compilation_messages[shader] = messages
 }
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn release_shader(self, handle) {
+  self.shaders.remove(handle)
+  self.compilation_messages.remove(handle)
+  self.log("releaseShader \{handle}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn release_sampler(self, handle) {
+  self.samplers.remove(handle)
+  self.log("releaseSampler \{handle}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn release_bind_group_layout(
+  self,
+  handle,
+) {
+  self.bind_group_layouts.remove(handle)
+  self.log("releaseBindGroupLayout \{handle}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn release_pipeline_layout(
+  self,
+  handle,
+) {
+  self.log("releasePipelineLayout \{handle}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn release_bind_group(self, handle) {
+  self.bind_groups.remove(handle)
+  self.log("releaseBindGroup \{handle}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn release_render_pipeline(
+  self,
+  handle,
+) {
+  self.render_pipelines.remove(handle)
+  self.log("releaseRenderPipeline \{handle}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn release_compute_pipeline(
+  self,
+  handle,
+) {
+  self.compute_pipelines.remove(handle)
+  self.log("releaseComputePipeline \{handle}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn region_set_preserve_drawing_buffer(
+  self,
+  region,
+  preserve,
+) {
+  self.log("regionPreserveDrawingBuffer \{region} \{preserve}")
+}

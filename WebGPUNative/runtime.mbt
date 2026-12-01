@@ -25,6 +25,43 @@ pub fn[H : @gpu.GpuSurfaceHost] WgpuRuntime::new(
 }
 
 ///|
+priv struct HeadlessSurfaceHost {}
+
+///|
+impl @gpu.GpuSurfaceHost for HeadlessSurfaceHost with fn gpu_surface_source(
+  _self,
+  _id,
+) {
+  None
+}
+
+///|
+impl @gpu.GpuSurfaceHost for HeadlessSurfaceHost with fn gpu_surface_size(
+  _self,
+  _id,
+) {
+  (0, 0)
+}
+
+///|
+impl @gpu.GpuSurfaceHost for HeadlessSurfaceHost with fn present_readback(
+  _self,
+  _id,
+  _width,
+  _height,
+  _rgba,
+) {
+  ()
+}
+
+///|
+/// Creates a headless `WgpuRuntime` with no platform window host (ideal for
+/// compute workloads, offscreen rendering, CLI tools, and automated tests).
+pub fn WgpuRuntime::headless(backend? : String) -> WgpuRuntime raise {
+  WgpuRuntime::new(HeadlessSurfaceHost::{ }, backend?)
+}
+
+///|
 /// Return the underlying `WgpuExecutor` shared by this runtime.
 pub fn WgpuRuntime::executor(self : WgpuRuntime) -> WgpuExecutor {
   self.executor
@@ -140,6 +177,12 @@ fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
   for id in self.maps.keys().collect() {
     @gpu.GpuExecutor::map_read_cancel(self, id)
   }
+  self.maps.clear()
+  for entry in self.staging_pool {
+    entry.0.destroy()
+    entry.0.release()
+  }
+  self.staging_pool.clear()
   for _, slot in self.views {
     if slot is Native(native) {
       native.release()

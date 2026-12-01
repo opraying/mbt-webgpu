@@ -181,6 +181,8 @@ fn release_snapshot(surface : RegionSurface) -> Unit {
     texture.destroy()
     texture.release()
     surface.snapshot = None
+    surface.snapshot_width = 0U
+    surface.snapshot_height = 0U
   }
 }
 
@@ -197,13 +199,10 @@ fn WgpuExecutor::copy_current_to_snapshot(
   guard (surface.usages & @webgpu.TextureUsage::copy_src().bits()) != 0 else {
     return
   }
-  let reuse = match surface.snapshot {
-    Some(existing) =>
-      existing.get_width() == config.width &&
-      existing.get_height() == config.height &&
-      existing.get_format() == config.format
-    None => false
-  }
+  let reuse = surface.snapshot is Some(_) &&
+    surface.snapshot_width == config.width &&
+    surface.snapshot_height == config.height &&
+    surface.snapshot_format == config.format
   let dest = if reuse {
     surface.snapshot.unwrap()
   } else {
@@ -242,12 +241,17 @@ fn WgpuExecutor::copy_current_to_snapshot(
   if !reuse {
     release_snapshot(surface)
     surface.snapshot = Some(dest)
+    surface.snapshot_width = config.width
+    surface.snapshot_height = config.height
+    surface.snapshot_format = config.format
   }
 }
 
 ///|
 /// Hand the acquired texture to the compositor and drop this frame's views
-/// of it. The drawable is copied first: after present it cannot be read.
+/// of it. When `preserve_drawing_buffer` is enabled, the drawable is copied
+/// into `surface.snapshot` before present; otherwise present runs directly
+/// with zero extra VRAM or queue submission overhead.
 fn WgpuExecutor::present_surface(
   self : WgpuExecutor,
   region : UInt32,
@@ -255,25 +259,29 @@ fn WgpuExecutor::present_surface(
 ) -> Unit {
   guard surface.current is Some(_) || surface.skipping else { return }
   let stale = []
-  for view, slot in self.views {
-    if slot is SurfaceFrame(region=r, ..) && r == region {
+  for view, native in self.frame_views {
+    if self.view_regions.get(view) == Some(region) {
+      native.release()
       stale.push(view)
     }
   }
   for view in stale {
-    if self.frame_views.get(view) is Some(native) {
-      native.release()
-      self.frame_views.remove(view)
-    }
+    self.frame_views.remove(view)
   }
   surface.skipping = false
   guard surface.current is Some(texture) else { return }
-  self.copy_current_to_snapshot(surface) catch {
-    error =>
-      self.uncaptured.push({
-        kind: Internal,
-        message: "snapshot region \{region}: \{error.message()}",
-      })
+  let preserve = match self.regions.get(region) {
+    Some(slot) => slot.preserve_drawing_buffer
+    None => true
+  }
+  if preserve {
+    self.copy_current_to_snapshot(surface) catch {
+      error =>
+        self.uncaptured.push({
+          kind: Internal,
+          message: "snapshot region \{region}: \{error.message()}",
+        })
+    }
   }
   let _ = surface.surface.present()
   texture.release()
@@ -451,6 +459,9 @@ fn WgpuExecutor::allocate_region(
             current: None,
             stand_in: None,
             snapshot: None,
+            snapshot_width: 0U,
+            snapshot_height: 0U,
+            snapshot_format: Undefined,
             skipping: false,
             occluded: false,
             needs_reconfigure: false,
@@ -487,6 +498,9 @@ fn WgpuExecutor::allocate_region(
       usage: desc.usage,
       view_formats: desc.view_formats,
       alpha_opaque: desc.alpha_opaque,
+      preserve_drawing_buffer: existing
+      .map(fn(s) { s.preserve_drawing_buffer })
+      .unwrap_or(true),
       texture: None,
       surface,
       readback,
@@ -543,6 +557,7 @@ fn WgpuExecutor::allocate_region(
         usage: desc.usage,
         view_formats: desc.view_formats,
         alpha_opaque: desc.alpha_opaque,
+        preserve_drawing_buffer: true,
         texture: next_texture,
         surface,
         readback,
@@ -823,6 +838,9 @@ pub fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
                   current: None,
                   stand_in: None,
                   snapshot: None,
+                  snapshot_width: 0U,
+                  snapshot_height: 0U,
+                  snapshot_format: Undefined,
                   skipping: false,
                   occluded: false,
                   needs_reconfigure: false,
@@ -850,6 +868,7 @@ pub fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
     native.release()
   }
   self.frame_views.clear()
+  let _ = self.device.poll(false)
   self.frame = self.frame + 1
 }
 

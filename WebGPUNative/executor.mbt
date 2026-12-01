@@ -27,6 +27,10 @@ priv struct RegionSurface {
   /// Last successful copy of a presented drawable, in the surface format.
   /// `readRegion*` serves this after present, when `current` is gone.
   mut snapshot : @webgpu.Texture?
+  /// Cached snapshot dimensions & format to avoid 3 FFI calls per frame.
+  mut snapshot_width : UInt32
+  mut snapshot_height : UInt32
+  mut snapshot_format : @webgpu.TextureFormat
   /// This frame draws into `stand_in`.
   mut skipping : Bool
   /// The last acquire handed out `stand_in`.
@@ -44,6 +48,8 @@ priv struct RegionSlot {
   mut usage : UInt32
   mut view_formats : Array[@gpu.TextureFormat]
   mut alpha_opaque : Bool
+  /// When `false`, `present_surface` skips full-screen snapshot copies.
+  mut preserve_drawing_buffer : Bool
   /// The offscreen texture; `None` for a direct surface region.
   mut texture : @webgpu.Texture?
   mut surface : RegionSurface?
@@ -55,7 +61,7 @@ priv struct RegionSlot {
 
 ///|
 priv struct MapSlot {
-  staging : @webgpu.Buffer?
+  mut staging : (@webgpu.Buffer, UInt64)?
   size : UInt64
   lead : UInt64
   len : UInt64
@@ -113,6 +119,8 @@ struct WgpuExecutor {
   command_buffers : Map[UInt32, @webgpu.CommandBuffer]
   regions : Map[UInt32, RegionSlot]
   maps : Map[UInt32, MapSlot]
+  /// Bounded pool of idle `MAP_READ | COPY_DST` staging buffers `(buffer, capacity)`.
+  staging_pool : Array[(@webgpu.Buffer, UInt64)]
   scope_reads : Map[UInt32, Array[@gpu.GpuErrorReport]]
   comp_reads : Map[UInt32, Array[@gpu.CompilationMessage]]
   /// Copy pipelines into a surface, by `"<format>/<opaque>"`.
@@ -285,6 +293,7 @@ pub fn WgpuExecutor::new(
     command_buffers: {},
     regions: {},
     maps: {},
+    staging_pool: [],
     scope_reads: {},
     comp_reads: {},
     blits: {},
@@ -350,6 +359,27 @@ fn WgpuExecutor::submit_encoder(
 }
 
 ///|
+const STAGING_POOL_MAX_ENTRIES : Int32 = 8
+
+///|
+const STAGING_POOL_MAX_BYTES : UInt64 = 16777216UL
+
+///|
+fn staging_bucket_size(size : UInt64) -> UInt64 {
+  if size <= 256UL {
+    return 256UL
+  }
+  if size > STAGING_POOL_MAX_BYTES {
+    return size
+  }
+  let mut cap = 256UL
+  while cap < size {
+    cap = cap << 1
+  }
+  cap
+}
+
+///|
 fn WgpuExecutor::staging_buffer(
   self : WgpuExecutor,
   size : UInt64,
@@ -368,6 +398,50 @@ fn WgpuExecutor::staging_buffer(
 }
 
 ///|
+/// Acquire an idle `MAP_READ | COPY_DST` staging buffer of at least `size`
+/// bytes from the bounded pool, or allocate a fresh bucketed buffer.
+fn WgpuExecutor::acquire_staging_buffer(
+  self : WgpuExecutor,
+  size : UInt64,
+  label : String,
+) -> (@webgpu.Buffer, UInt64) raise @gpu.GpuError {
+  let bucket = staging_bucket_size(size)
+  let max_fit = bucket << 1
+  let mut best_idx = -1
+  let mut best_cap = 0xFFFF_FFFF_FFFF_FFFFUL
+  for i = 0; i < self.staging_pool.length(); i = i + 1 {
+    let (_, cap) = self.staging_pool[i]
+    if cap >= size && cap <= max_fit && cap < best_cap {
+      best_idx = i
+      best_cap = cap
+    }
+  }
+  if best_idx >= 0 {
+    return self.staging_pool.remove(best_idx)
+  }
+  let alloc_size = if size <= STAGING_POOL_MAX_BYTES { bucket } else { size }
+  (self.staging_buffer(alloc_size, label), alloc_size)
+}
+
+///|
+/// Return an unmapped staging buffer to the bounded pool, or destroy it when
+/// over budget or when the executor is shutting down.
+fn WgpuExecutor::recycle_staging_buffer(
+  self : WgpuExecutor,
+  buf : @webgpu.Buffer,
+  cap : UInt64,
+) -> Unit {
+  if !self.released &&
+    cap <= STAGING_POOL_MAX_BYTES &&
+    self.staging_pool.length() < STAGING_POOL_MAX_ENTRIES {
+    self.staging_pool.push((buf, cap))
+  } else {
+    buf.destroy()
+    buf.release()
+  }
+}
+
+///|
 /// Blocking copy of `height` rows of `texture` from row `y` at `mip_level`/`z`,
 /// tightly packed.
 fn WgpuExecutor::read_rows_at(
@@ -383,11 +457,14 @@ fn WgpuExecutor::read_rows_at(
   let row = width * bpp
   let padded = (row + 255) / 256 * 256
   let size = padded.to_uint64() * height.to_uint64()
-  let staging = self.staging_buffer(size, "webgpu readback")
-  defer {
+  let (staging, cap) = self.acquire_staging_buffer(size, "webgpu readback")
+  let mut recyclable = false
+  defer (if recyclable {
+    self.recycle_staging_buffer(staging, cap)
+  } else {
     staging.destroy()
     staging.release()
-  }
+  })
   let encoder = created(
     self.device.create_command_encoder(),
     "create_command_encoder",
@@ -410,7 +487,10 @@ fn WgpuExecutor::read_rows_at(
   )
   self.submit_encoder(encoder)
   let mapped = match staging.map_read_sync(self.device, size~) {
-    Ok(bytes) => bytes
+    Ok(bytes) => {
+      recyclable = true
+      bytes
+    }
     Err(message) => gpu_fail("texture readback: \{message}")
   }
   if padded == row {
@@ -454,7 +534,7 @@ fn unpad_texture_rows(
   for r in 0..<rows {
     dst.blit_from_bytes(r * row_len, mapped, r * pitch, row_len)
   }
-  Bytes::from_array(dst[:])
+  dst.unsafe_reinterpret_as_bytes()
 }
 
 ///|

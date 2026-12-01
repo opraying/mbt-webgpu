@@ -398,3 +398,188 @@ async fn case_16_errors_and_canvas(
     check_no_uncaptured(device, "case_16_canvas")
   }
 }
+
+///|
+async fn case_17_lifecycle_typed_and_surface(
+  ctx : @gpu.GpuContext,
+  canvas_nodes~ : ArrayView[Int32],
+  on_resize~ : (Int32, UInt32, UInt32) -> Unit,
+) -> Unit raise @gpu.GpuError {
+  let device = ctx.device()
+  check(device.backend().length() > 0, "c17 device.backend() non-empty")
+  check(
+    device.limits().max_texture_dimension_2d >= 2048U,
+    "c17 device.limits() valid",
+  )
+  let _ = device.features()
+  let _ = device.has_feature("float32-filterable")
+  let _ = device.adapter_info()
+  let _ = device.preferred_canvas_format()
+
+  // 1. Typed create_buffer_init + odd 6-byte Uint16 index buffer rendered to RGBA8 texture.
+  let vbuf = device.create_buffer_init(
+    @gpu.f32_array_to_bytes([-1.0, -1.0, 3.0, -1.0, -1.0, 3.0])[:],
+    usage=@gpu.BUFFER_USAGE_VERTEX,
+    label="c17-verts",
+  )
+  let ibuf = device.create_buffer_init(
+    @gpu.u16_array_to_bytes([0, 1, 2])[:],
+    usage=@gpu.BUFFER_USAGE_INDEX,
+    label="c17-odd-u16-idx",
+  )
+  check(vbuf.size() == 24UL, "c17 vbuf size")
+  check(ibuf.size() == 8UL, "c17 odd 6-byte ibuf auto-aligned to 8")
+  let tex = device.create_texture(
+    width=8U,
+    height=8U,
+    format=@gpu.TextureFormat::RGBA8Unorm,
+    usage=@gpu.TEXTURE_USAGE_RENDER_ATTACHMENT | @gpu.TEXTURE_USAGE_COPY_SRC,
+  )
+  check(tex.width() == 8U && tex.height() == 8U, "c17 tex dims")
+  check(tex.depth_or_array_layers() == 1U, "c17 tex layers")
+  check(
+    tex.mip_level_count() == 1U && tex.sample_count() == 1U,
+    "c17 tex mip/sample",
+  )
+  check(tex.dimension() == @gpu.TextureDimension::D2, "c17 tex dim")
+  check(tex.format() == @gpu.TextureFormat::RGBA8Unorm, "c17 tex fmt")
+  let view = tex.create_view()
+
+  let rshader = device.create_shader_module(
+    (
+      #|@vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f {
+      #|  return vec4f(p, 0.0, 1.0);
+      #|}
+      #|@fragment fn fs() -> @location(0) vec4f {
+      #|  return vec4f(0.0, 1.0, 0.5, 1.0);
+      #|}
+    ),
+  )
+  let rpipe = device.create_render_pipeline(
+    rshader,
+    vertex_entry_point="vs",
+    fragment_module=rshader,
+    fragment_entry_point="fs",
+    vertex_buffers=[
+      {
+        array_stride: 8UL,
+        step_mode: @gpu.VertexStepMode::Vertex,
+        attributes: [
+          {
+            format: @gpu.VertexFormat::Float32x2,
+            offset: 0UL,
+            shader_location: 0U,
+          },
+        ],
+      },
+    ],
+    targets=[
+      Some({
+        format: @gpu.TextureFormat::RGBA8Unorm,
+        blend: None,
+        write_mask: @gpu.COLOR_WRITE_ALL,
+      }),
+    ],
+  )
+  let enc = device.create_command_encoder(label="c17-render")
+  let pass = enc.begin_render_pass([Some(@gpu.color_attachment(view))])
+  pass.set_pipeline(rpipe)
+  pass.set_vertex_buffer(0U, vbuf)
+  pass.set_index_buffer(ibuf, @gpu.IndexFormat::Uint16)
+  pass.draw_indexed(3U)
+  pass.end()
+  submit_checked(device, enc.finish(), "c17_render")
+  let rgba = tex.read_rgba8_async()
+  check_pixel_near(rgba, 8U, 4U, 4U, 0, 255, 128, 255, 1, "c17 odd u16 draw")
+
+  // 2. Typed compute buffer init + bytes_to_f32_array readback + explicit .release() on all 7 handle types.
+  let cbuf = device.create_buffer_init(
+    @gpu.f32_array_to_bytes([1.0, 2.0, 3.0, 4.0])[:],
+    usage=@gpu.BUFFER_USAGE_STORAGE | @gpu.BUFFER_USAGE_COPY_SRC,
+    label="c17-f32-buf",
+  )
+  let cshader = device.create_shader_module(
+    (
+      #|@group(0) @binding(0) var<storage, read_write> xs: array<f32, 4>;
+      #|@compute @workgroup_size(4)
+      #|fn main(@builtin(global_invocation_id) id: vec3u) {
+      #|  xs[id.x] = xs[id.x] * 2.5 + 1.0;
+      #|}
+    ),
+  )
+  let sampler = device.create_sampler()
+  let bgl = device.create_bind_group_layout([
+    {
+      binding: 0U,
+      visibility: @gpu.SHADER_STAGE_COMPUTE,
+      layout: @gpu.BindingLayout::Buffer(@gpu.BufferBindingType::Storage),
+      has_dynamic_offset: false,
+      min_binding_size: None,
+    },
+  ])
+  let pl = device.create_pipeline_layout([bgl])
+  let cpipe = device.create_compute_pipeline(
+    layout=pl,
+    cshader,
+    entry_point="main",
+  )
+  let bg = device.create_bind_group(
+    bgl,
+    [{ binding: 0U, resource: cbuf.as_binding(), }],
+    label="c17-bg",
+  )
+  let cenc = device.create_command_encoder(label="c17-compute")
+  let cpass = cenc.begin_compute_pass()
+  cpass.set_pipeline(cpipe)
+  cpass.set_bind_group(0U, bg)
+  cpass.dispatch_workgroups(1U)
+  cpass.end()
+  submit_checked(device, cenc.finish(), "c17_compute")
+  let out_bytes = cbuf.read_async_bytes()
+  let out_f32s = @gpu.bytes_to_f32_array(out_bytes[:])
+  check_eq_int(out_f32s.length(), 4, "c17 f32 count")
+  check(
+    out_f32s[0] == 3.5 &&
+    out_f32s[1] == 6.0 &&
+    out_f32s[2] == 8.5 &&
+    out_f32s[3] == 11.0,
+    "c17 f32 compute values mismatch",
+  )
+
+  // Release all resources explicitly.
+  bg.release()
+  cpipe.release()
+  rpipe.release()
+  pl.release()
+  bgl.release()
+  sampler.release()
+  cshader.release()
+  rshader.release()
+  view.release()
+  tex.destroy()
+  vbuf.destroy()
+  ibuf.destroy()
+  cbuf.destroy()
+
+  // 3. Zero-snapshot real surface presentation (`set_preserve_drawing_buffer(false)`).
+  if canvas_nodes.length() >= 1 {
+    let n1 = canvas_nodes[0]
+    on_resize(n1, 16U, 16U)
+    let c = device.get_canvas_context(n1, width=16U, height=16U)
+    defer c.unconfigure()
+    c.set_preserve_drawing_buffer(false)
+    check(!c.preserve_drawing_buffer(), "c17 preserve_drawing_buffer=false")
+    let cv = c.get_current_texture_view()
+    let senc = device.create_command_encoder(label="c17-no-snapshot")
+    let spass = senc.begin_render_pass([
+      Some(
+        @gpu.color_attachment(cv, clear={ r: 0.25, g: 0.5, b: 0.75, a: 1.0, }),
+      ),
+    ])
+    spass.end()
+    submit_checked(device, senc.finish(), "c17_surface")
+    ctx.present_frame()
+    cv.release()
+  }
+  check_no_uncaptured(device, "case_17")
+}

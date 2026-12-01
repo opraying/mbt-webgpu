@@ -32,7 +32,7 @@ buf.write(data)
 ./scripts/webgpu-build.sh test --release
 ./scripts/ci.sh
 
-# Real-GPU multi-platform E2E (16 W3C conformance suites, native + JS):
+# Real-GPU multi-platform E2E (17 W3C conformance suites, native + JS):
 ./scripts/test-platform-e2e.sh --macos
 ./scripts/test-platform-e2e.sh --ios-sim
 ./scripts/test-platform-e2e.sh --linux-docker

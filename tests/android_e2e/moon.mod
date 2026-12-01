@@ -7,6 +7,6 @@ preferred_target = "native"
 supported_targets = "native"
 
 import {
-  "opraying/webgpu@0.4.0",
+  "opraying/webgpu@0.5.0",
   "opraying/webgpu_conformance@0.1.0",
 }

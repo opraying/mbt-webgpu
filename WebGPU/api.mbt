@@ -7,7 +7,7 @@
 ///|
 /// Returns the `opraying/webgpu` module version string.
 pub fn version() -> String {
-  "0.4.0"
+  "0.5.0"
 }
 
 ///|
@@ -273,7 +273,12 @@ pub struct GpuTexture {
   handle : UInt32
   width : UInt32
   height : UInt32
+  depth_or_array_layers : UInt32
+  dimension : TextureDimension
+  mip_level_count : UInt32
+  sample_count : UInt32
   format : TextureFormat
+  usage : UInt32
 }
 
 ///|
@@ -286,6 +291,7 @@ pub struct GpuTextureView {
 ///|
 /// Typed GPU sampler handle.
 pub struct GpuSampler {
+  device : GpuDevice
   handle : UInt32
 }
 
@@ -299,18 +305,21 @@ pub struct GpuShaderModule {
 ///|
 /// Typed bind group layout handle.
 pub struct GpuBindGroupLayout {
+  device : GpuDevice
   handle : UInt32
 }
 
 ///|
 /// Typed pipeline layout handle.
 pub struct GpuPipelineLayout {
+  device : GpuDevice
   handle : UInt32
 }
 
 ///|
 /// Typed bind group handle.
 pub struct GpuBindGroup {
+  device : GpuDevice
   handle : UInt32
 }
 
@@ -375,6 +384,18 @@ pub struct GpuQuerySet {
   handle : UInt32
   type_ : QueryType
   count : UInt32
+}
+
+///|
+/// Return the query type of this query set.
+pub fn GpuQuerySet::type_(self : GpuQuerySet) -> QueryType {
+  self.type_
+}
+
+///|
+/// Return the number of query slots in this query set.
+pub fn GpuQuerySet::count(self : GpuQuerySet) -> UInt32 {
+  self.count
 }
 
 ///|
@@ -482,6 +503,79 @@ pub fn GpuDevice::create_buffer(
   let handle = self.alloc_handle()
   self.executor.create_buffer(handle, { label, size, usage: translated, })
   { device: self, handle, size, usage: translated, }
+}
+
+///|
+/// Return the active GPU device limits.
+pub fn GpuDevice::limits(self : GpuDevice) -> GpuLimits {
+  self.facts().limits
+}
+
+///|
+/// Return the enabled feature names on this device.
+pub fn GpuDevice::features(self : GpuDevice) -> Array[String] {
+  self.facts().features
+}
+
+///|
+/// Return `true` when this device has enabled the WebGPU feature `name`.
+pub fn GpuDevice::has_feature(self : GpuDevice, name : String) -> Bool {
+  self.facts().features.contains(name)
+}
+
+///|
+/// Return adapter identification metadata for this device.
+pub fn GpuDevice::adapter_info(self : GpuDevice) -> AdapterInfo {
+  self.facts().adapter_info
+}
+
+///|
+/// Return the active backend name (`"metal"`, `"vulkan"`, `"dx12"`, `"gl"`, `"webgpu"`, or `"fake"`).
+pub fn GpuDevice::backend(self : GpuDevice) -> String {
+  self.facts().backend
+}
+
+///|
+/// Return the preferred swapchain canvas format for this device's backend.
+pub fn GpuDevice::preferred_canvas_format(self : GpuDevice) -> TextureFormat {
+  let b = self.facts().backend
+  if b == "metal" || b == "dx12" {
+    TextureFormat::BGRA8Unorm
+  } else {
+    region_format
+  }
+}
+
+///|
+/// Create a GPU buffer initialized with `data`, automatically aligning size to
+/// WebGPU's 4-byte `COPY_BUFFER_ALIGNMENT` and adding `BUFFER_USAGE_COPY_DST`.
+pub fn GpuDevice::create_buffer_init(
+  self : GpuDevice,
+  data : BytesView,
+  usage~ : UInt32,
+  label? : String,
+) -> GpuBuffer raise GpuError {
+  let raw_len = data.length()
+  let aligned_len = if raw_len == 0 { 4 } else { (raw_len + 3) & -4 }
+  let buf = self.create_buffer(
+    size=aligned_len.to_uint64(),
+    usage=usage | BUFFER_USAGE_COPY_DST,
+    label?,
+  )
+  if raw_len > 0 {
+    if raw_len == aligned_len {
+      self.write_buffer(buf, data, offset=0UL)
+    } else {
+      let padded = FixedArray::make(aligned_len, b'\x00')
+      padded.blit_from_bytes(0, data.data(), data.start_offset(), raw_len)
+      self.write_buffer(
+        buf,
+        padded.unsafe_reinterpret_as_bytes()[:],
+        offset=0UL,
+      )
+    }
+  }
+  buf
 }
 
 ///|
@@ -596,7 +690,18 @@ pub fn GpuDevice::create_texture(
     usage,
     view_formats: view_formats.to_owned(),
   })
-  { device: self, handle, width, height, format, }
+  {
+    device: self,
+    handle,
+    width,
+    height,
+    depth_or_array_layers,
+    dimension,
+    mip_level_count,
+    sample_count,
+    format,
+    usage,
+  }
 }
 
 ///|
@@ -680,7 +785,7 @@ pub fn GpuDevice::create_sampler(
     compare,
     max_anisotropy,
   })
-  { handle, }
+  { device: self, handle, }
 }
 
 ///|
@@ -707,7 +812,7 @@ pub fn GpuDevice::create_bind_group_layout(
     label,
     entries: entries.to_owned(),
   })
-  { handle, }
+  { device: self, handle, }
 }
 
 ///|
@@ -726,7 +831,7 @@ pub fn GpuDevice::create_pipeline_layout(
     label,
     bind_group_layouts: ids,
   })
-  { handle, }
+  { device: self, handle, }
 }
 
 ///|
@@ -743,7 +848,7 @@ pub fn GpuDevice::create_bind_group(
     layout: layout.handle,
     entries: entries.to_owned(),
   })
-  { handle, }
+  { device: self, handle, }
 }
 
 ///|
@@ -818,7 +923,13 @@ pub fn GpuRenderPipeline::get_bind_group_layout(
     index,
     layout_handle,
   )
-  { handle: layout_handle, }
+  { device: self.device, handle: layout_handle, }
+}
+
+///|
+/// Release this render pipeline on the device.
+pub fn GpuRenderPipeline::release(self : GpuRenderPipeline) -> Unit {
+  self.device.executor.release_render_pipeline(self.handle)
 }
 
 ///|
@@ -856,7 +967,13 @@ pub fn GpuComputePipeline::get_bind_group_layout(
     index,
     layout_handle,
   )
-  { handle: layout_handle, }
+  { device: self.device, handle: layout_handle, }
+}
+
+///|
+/// Release this compute pipeline on the device.
+pub fn GpuComputePipeline::release(self : GpuComputePipeline) -> Unit {
+  self.device.executor.release_compute_pipeline(self.handle)
 }
 
 ///|
@@ -1112,6 +1229,18 @@ pub async fn GpuBuffer::read_async_bytes(
 }
 
 ///|
+/// Return the allocated byte size of this buffer.
+pub fn GpuBuffer::size(self : GpuBuffer) -> UInt64 {
+  self.size
+}
+
+///|
+/// Return the resolved `GPUBufferUsage` bitmask of this buffer.
+pub fn GpuBuffer::usage(self : GpuBuffer) -> UInt32 {
+  self.usage
+}
+
+///|
 /// Destroy this buffer on the device.
 pub fn GpuBuffer::destroy(self : GpuBuffer) -> Unit {
   self.device.executor.destroy_buffer(self.handle)
@@ -1183,6 +1312,54 @@ pub async fn GpuTexture::read_rgba8_async(
 }
 
 ///|
+/// Return the texture width in texels.
+pub fn GpuTexture::width(self : GpuTexture) -> UInt32 {
+  self.width
+}
+
+///|
+/// Return the texture height in texels.
+pub fn GpuTexture::height(self : GpuTexture) -> UInt32 {
+  self.height
+}
+
+///|
+/// Return the depth (for 3D) or array layer count of this texture.
+pub fn GpuTexture::depth_or_array_layers(self : GpuTexture) -> UInt32 {
+  self.depth_or_array_layers
+}
+
+///|
+/// Return the texture dimension (`D1`, `D2`, or `D3`).
+pub fn GpuTexture::dimension(self : GpuTexture) -> TextureDimension {
+  self.dimension
+}
+
+///|
+/// Return the mip level count of this texture.
+pub fn GpuTexture::mip_level_count(self : GpuTexture) -> UInt32 {
+  self.mip_level_count
+}
+
+///|
+/// Return the multisample count of this texture.
+pub fn GpuTexture::sample_count(self : GpuTexture) -> UInt32 {
+  self.sample_count
+}
+
+///|
+/// Return the pixel format of this texture.
+pub fn GpuTexture::format(self : GpuTexture) -> TextureFormat {
+  self.format
+}
+
+///|
+/// Return the `GPUTextureUsage` bitmask of this texture.
+pub fn GpuTexture::usage(self : GpuTexture) -> UInt32 {
+  self.usage
+}
+
+///|
 /// Destroy this texture on the device.
 pub fn GpuTexture::destroy(self : GpuTexture) -> Unit {
   self.device.executor.destroy_texture(self.handle)
@@ -1212,6 +1389,36 @@ pub fn GpuTextureView::as_storage_binding(
 /// Build a `BindingResource::Sampler` for this sampler.
 pub fn GpuSampler::as_binding(self : GpuSampler) -> BindingResource {
   BindingResource::Sampler(self.handle)
+}
+
+///|
+/// Release this sampler on the device.
+pub fn GpuSampler::release(self : GpuSampler) -> Unit {
+  self.device.executor.release_sampler(self.handle)
+}
+
+///|
+/// Release this shader module on the device.
+pub fn GpuShaderModule::release(self : GpuShaderModule) -> Unit {
+  self.device.executor.release_shader(self.handle)
+}
+
+///|
+/// Release this bind group layout on the device.
+pub fn GpuBindGroupLayout::release(self : GpuBindGroupLayout) -> Unit {
+  self.device.executor.release_bind_group_layout(self.handle)
+}
+
+///|
+/// Release this pipeline layout on the device.
+pub fn GpuPipelineLayout::release(self : GpuPipelineLayout) -> Unit {
+  self.device.executor.release_pipeline_layout(self.handle)
+}
+
+///|
+/// Release this bind group on the device.
+pub fn GpuBindGroup::release(self : GpuBindGroup) -> Unit {
+  self.device.executor.release_bind_group(self.handle)
 }
 
 ///|
@@ -1830,6 +2037,8 @@ pub struct GpuCanvasContext {
   mut view_formats : Array[TextureFormat]
   mut generation : UInt32
   mut configured : Bool
+  mut alpha_opaque : Bool
+  mut preserve_drawing_buffer : Bool
 }
 
 ///|
@@ -1845,12 +2054,7 @@ pub fn GpuDevice::get_canvas_context(
 ) -> GpuCanvasContext raise GpuError {
   let resolved_format = match format {
     Some(f) => f
-    None =>
-      if self.facts().backend == "metal" || self.facts().backend == "dx12" {
-        TextureFormat::BGRA8Unorm
-      } else {
-        region_format
-      }
+    None => self.preferred_canvas_format()
   }
   let default_usage = TEXTURE_USAGE_RENDER_ATTACHMENT |
     TEXTURE_USAGE_COPY_SRC |
@@ -1873,6 +2077,8 @@ pub fn GpuDevice::get_canvas_context(
     view_formats: resolved_view_formats,
     generation: 0U,
     configured: false,
+    alpha_opaque: true,
+    preserve_drawing_buffer: true,
   }
   ctx.configure(
     width~,
@@ -1915,9 +2121,13 @@ pub fn GpuCanvasContext::configure(
     format: next_format,
     usage: next_usage,
     view_formats: next_view_formats,
-    alpha_opaque: true,
+    alpha_opaque: self.alpha_opaque,
     generation: next_gen,
   })
+  self.device.executor.region_set_preserve_drawing_buffer(
+    self.region,
+    self.preserve_drawing_buffer,
+  )
   self.width = width
   self.height = height
   self.format = next_format
@@ -2004,4 +2214,166 @@ pub async fn GpuCanvasContext::read_rgba8_async(
 /// Return the configured texture format.
 pub fn GpuCanvasContext::format(self : GpuCanvasContext) -> TextureFormat {
   self.format
+}
+
+///|
+/// Return whether presented drawables are copied to a readback snapshot.
+pub fn GpuCanvasContext::preserve_drawing_buffer(
+  self : GpuCanvasContext,
+) -> Bool {
+  self.preserve_drawing_buffer
+}
+
+///|
+/// Toggle whether presented frames are preserved in a readback snapshot.
+/// Setting this to `false` avoids per-frame full-screen snapshot blits and
+/// shadow VRAM textures during real-time 60/120fps rendering.
+pub fn GpuCanvasContext::set_preserve_drawing_buffer(
+  self : GpuCanvasContext,
+  preserve : Bool,
+) -> Unit {
+  self.preserve_drawing_buffer = preserve
+  if self.configured {
+    self.device.executor.region_set_preserve_drawing_buffer(
+      self.region,
+      preserve,
+    )
+  }
+}
+
+///|
+/// Return whether this canvas surface composites with opaque alpha (`true`)
+/// or premultiplied transparency (`false`).
+pub fn GpuCanvasContext::alpha_opaque(self : GpuCanvasContext) -> Bool {
+  self.alpha_opaque
+}
+
+///|
+/// Set opaque vs premultiplied alpha compositing on this canvas surface,
+/// reconfiguring immediately if already configured.
+pub fn GpuCanvasContext::set_alpha_opaque(
+  self : GpuCanvasContext,
+  alpha_opaque : Bool,
+) -> Unit raise GpuError {
+  self.alpha_opaque = alpha_opaque
+  if self.configured {
+    self.configure(width=self.width, height=self.height)
+  }
+}
+
+///|
+/// Encode a slice of 32-bit IEEE floats into little-endian bytes in a single
+/// allocation (suitable for vertex/uniform/storage buffer uploads).
+pub fn f32_array_to_bytes(values : ArrayView[Float]) -> Bytes {
+  let n = values.length()
+  if n == 0 {
+    return b""
+  }
+  let out = FixedArray::make(n * 4, b'\x00')
+  for i = 0; i < n; i = i + 1 {
+    let bits = values[i].reinterpret_as_uint()
+    let base = i * 4
+    out[base] = (bits & 0xFFU).to_byte()
+    out[base + 1] = ((bits >> 8) & 0xFFU).to_byte()
+    out[base + 2] = ((bits >> 16) & 0xFFU).to_byte()
+    out[base + 3] = ((bits >> 24) & 0xFFU).to_byte()
+  }
+  out.unsafe_reinterpret_as_bytes()
+}
+
+///|
+/// Encode a slice of unsigned 32-bit integers into little-endian bytes.
+pub fn u32_array_to_bytes(values : ArrayView[UInt32]) -> Bytes {
+  let n = values.length()
+  if n == 0 {
+    return b""
+  }
+  let out = FixedArray::make(n * 4, b'\x00')
+  for i = 0; i < n; i = i + 1 {
+    let v = values[i]
+    let base = i * 4
+    out[base] = (v & 0xFFU).to_byte()
+    out[base + 1] = ((v >> 8) & 0xFFU).to_byte()
+    out[base + 2] = ((v >> 16) & 0xFFU).to_byte()
+    out[base + 3] = ((v >> 24) & 0xFFU).to_byte()
+  }
+  out.unsafe_reinterpret_as_bytes()
+}
+
+///|
+/// Encode a slice of signed 32-bit integers into little-endian bytes.
+pub fn i32_array_to_bytes(values : ArrayView[Int32]) -> Bytes {
+  let n = values.length()
+  if n == 0 {
+    return b""
+  }
+  let out = FixedArray::make(n * 4, b'\x00')
+  for i = 0; i < n; i = i + 1 {
+    let v = values[i].reinterpret_as_uint()
+    let base = i * 4
+    out[base] = (v & 0xFFU).to_byte()
+    out[base + 1] = ((v >> 8) & 0xFFU).to_byte()
+    out[base + 2] = ((v >> 16) & 0xFFU).to_byte()
+    out[base + 3] = ((v >> 24) & 0xFFU).to_byte()
+  }
+  out.unsafe_reinterpret_as_bytes()
+}
+
+///|
+/// Encode a slice of unsigned 16-bit integers into little-endian bytes
+/// (suitable for `IndexFormat::Uint16` index buffers).
+pub fn u16_array_to_bytes(values : ArrayView[UInt16]) -> Bytes {
+  let n = values.length()
+  if n == 0 {
+    return b""
+  }
+  let out = FixedArray::make(n * 2, b'\x00')
+  for i = 0; i < n; i = i + 1 {
+    let v = values[i].to_uint()
+    let base = i * 2
+    out[base] = (v & 0xFFU).to_byte()
+    out[base + 1] = ((v >> 8) & 0xFFU).to_byte()
+  }
+  out.unsafe_reinterpret_as_bytes()
+}
+
+///|
+/// Decode tightly packed little-endian 32-bit IEEE floats from `bytes`.
+pub fn bytes_to_f32_array(bytes : BytesView) -> Array[Float] {
+  let count = bytes.length() / 4
+  Array::makei(count, fn(i) {
+    let base = i * 4
+    let bits = bytes[base].to_uint() |
+      (bytes[base + 1].to_uint() << 8) |
+      (bytes[base + 2].to_uint() << 16) |
+      (bytes[base + 3].to_uint() << 24)
+    Float::reinterpret_from_uint(bits)
+  })
+}
+
+///|
+/// Decode tightly packed little-endian unsigned 32-bit integers from `bytes`.
+pub fn bytes_to_u32_array(bytes : BytesView) -> Array[UInt32] {
+  let count = bytes.length() / 4
+  Array::makei(count, fn(i) {
+    let base = i * 4
+    bytes[base].to_uint() |
+    (bytes[base + 1].to_uint() << 8) |
+    (bytes[base + 2].to_uint() << 16) |
+    (bytes[base + 3].to_uint() << 24)
+  })
+}
+
+///|
+/// Decode tightly packed little-endian signed 32-bit integers from `bytes`.
+pub fn bytes_to_i32_array(bytes : BytesView) -> Array[Int32] {
+  let count = bytes.length() / 4
+  Array::makei(count, fn(i) {
+    let base = i * 4
+    let bits = bytes[base].to_uint() |
+      (bytes[base + 1].to_uint() << 8) |
+      (bytes[base + 2].to_uint() << 16) |
+      (bytes[base + 3].to_uint() << 24)
+    bits.reinterpret_as_int()
+  })
 }

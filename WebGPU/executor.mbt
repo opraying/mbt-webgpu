@@ -392,4 +392,66 @@ pub(open) trait GpuExecutor {
   fn completed_serial(Self) -> UInt64
   /// Present all configured surface regions at the frame boundary.
   fn present_frame(Self) -> Unit
+
+  // Optional lifecycle & surface controls (default no-op for external executors).
+  /// Release a shader module previously created by `create_shader`.
+  fn release_shader(Self, handle : UInt32) -> Unit = _
+  /// Release a sampler previously created by `create_sampler`.
+  fn release_sampler(Self, handle : UInt32) -> Unit = _
+  /// Release a bind group layout previously created by `create_bind_group_layout` or pipeline reflection.
+  fn release_bind_group_layout(Self, handle : UInt32) -> Unit = _
+  /// Release a pipeline layout previously created by `create_pipeline_layout`.
+  fn release_pipeline_layout(Self, handle : UInt32) -> Unit = _
+  /// Release a bind group previously created by `create_bind_group`.
+  fn release_bind_group(Self, handle : UInt32) -> Unit = _
+  /// Release a render pipeline previously created by `create_render_pipeline`.
+  fn release_render_pipeline(Self, handle : UInt32) -> Unit = _
+  /// Release a compute pipeline previously created by `create_compute_pipeline`.
+  fn release_compute_pipeline(Self, handle : UInt32) -> Unit = _
+  /// Toggle whether a surface region preserves presented frames in a readback snapshot.
+  fn region_set_preserve_drawing_buffer(Self, region : UInt32, preserve : Bool) -> Unit = _
+}
+
+///|
+impl GpuExecutor with fn release_shader(_self, _handle) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn release_sampler(_self, _handle) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn release_bind_group_layout(_self, _handle) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn release_pipeline_layout(_self, _handle) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn release_bind_group(_self, _handle) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn release_render_pipeline(_self, _handle) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn release_compute_pipeline(_self, _handle) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn region_set_preserve_drawing_buffer(
+  _self,
+  _region,
+  _preserve,
+) {
+  ()
 }

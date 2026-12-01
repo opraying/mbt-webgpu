@@ -3,7 +3,6 @@
 import {
   "opraying/webgpu/WebGPU" @gpu,
   "opraying/webgpu/WebGPUWgpuFfi" @webgpu,
-  "moonbitlang/core/math",
 }
 
 import {

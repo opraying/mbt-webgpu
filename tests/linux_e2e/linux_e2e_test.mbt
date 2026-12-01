@@ -1,7 +1,7 @@
 ///|
 /// Linux Desktop E2E test: real `opraying/linux` GTK4 top-level windows backed
 /// by `GdkX11` (`XlibWindow`) or `GdkWayland` (`WaylandSurface`) running all
-/// 16/16 W3C WebGPU conformance suites against real Vulkan (Mesa Lavapipe or
+/// 17/17 W3C WebGPU conformance suites against real Vulkan (Mesa Lavapipe or
 /// hardware GPU) via `WgpuRuntime`.
 
 ///|
@@ -103,7 +103,7 @@ impl @gpu.GpuSurfaceHost for LinuxGtkHost with fn present_readback(
 }
 
 ///|
-test "Linux GTK4 + Xlib/Wayland surface runs full 16/16 W3C WebGPU conformance on Vulkan" {
+test "Linux GTK4 + Xlib/Wayland surface runs full 17/17 W3C WebGPU conformance on Vulkan" {
   assert_true(@Gtk.init_check())
   let host = LinuxGtkHost::new([(1, 16U, 16U), (2, 16U, 16U)])
   defer host.destroy()
@@ -130,7 +130,7 @@ test "Linux GTK4 + Xlib/Wayland surface runs full 16/16 W3C WebGPU conformance o
   if !summary.is_ok() {
     fail("linux GTK4 Vulkan conformance failed: " + summary.to_json_string())
   }
-  assert_eq(summary.passed, 16)
+  assert_eq(summary.passed, 17)
   assert_eq(summary.failed, 0)
 
   // Verify real native Xlib/Wayland Vulkan surface swapchain path (":direct" or ":copy", never ":readback"/":pending").

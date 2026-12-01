@@ -1,6 +1,6 @@
 ///|
 test "WebGPU version string" {
-  assert_eq(@WebGPU.version(), "0.4.0")
+  assert_eq(@WebGPU.version(), "0.5.0")
 }
 
 ///|
@@ -320,4 +320,119 @@ test "0.3.0 GpuCanvasContext lifecycle on FakeExecutor" {
     @WebGPU.GpuError(_) => true
   }
   assert_true(unconfigured_err)
+}
+
+///|
+test "0.5.0 resource release, getters, create_buffer_init, typed codecs, and surface options" {
+  let fake = @WebGPU.FakeExecutor::new(features=["float32-filterable"])
+  let ctx = @WebGPU.GpuContext::new(fake)
+  let dev = ctx.device()
+
+  assert_eq(dev.backend(), "fake")
+  assert_true(dev.has_feature("float32-filterable"))
+  assert_false(dev.has_feature("nonexistent-feature"))
+  assert_eq(dev.features().length(), 1)
+  assert_true(dev.limits().max_texture_dimension_2d >= 2048U)
+  assert_eq(dev.adapter_info().description, "fake")
+  assert_eq(dev.preferred_canvas_format(), @WebGPU.TextureFormat::RGBA8Unorm)
+
+  // Typed array codecs round-trip.
+  let f32s : Array[Float] = [0.0, 1.5, -2.25, 42.0]
+  let f32_bytes = @WebGPU.f32_array_to_bytes(f32s)
+  assert_eq(f32_bytes.length(), 16)
+  assert_eq(@WebGPU.bytes_to_f32_array(f32_bytes[:]), f32s)
+
+  let u32s : Array[UInt32] = [0U, 1U, 0x12345678U, 0xFFFFFFFFU]
+  let u32_bytes = @WebGPU.u32_array_to_bytes(u32s)
+  assert_eq(@WebGPU.bytes_to_u32_array(u32_bytes[:]), u32s)
+
+  let i32s : Array[Int32] = [-1, 0, 12345, -98765]
+  let i32_bytes = @WebGPU.i32_array_to_bytes(i32s)
+  assert_eq(@WebGPU.bytes_to_i32_array(i32_bytes[:]), i32s)
+
+  // Odd 6-byte Uint16 index buffer auto-aligns to 8 bytes in create_buffer_init.
+  let idx_bytes = @WebGPU.u16_array_to_bytes([0, 1, 2])
+  assert_eq(idx_bytes.length(), 6)
+  let ibuf = dev.create_buffer_init(
+    idx_bytes[:],
+    usage=@WebGPU.BUFFER_USAGE_INDEX | @WebGPU.BUFFER_USAGE_COPY_SRC,
+    label="odd-u16-idx",
+  )
+  assert_eq(ibuf.size(), 8UL)
+  assert_true((ibuf.usage() & @WebGPU.BUFFER_USAGE_INDEX) != 0U)
+  assert_true((ibuf.usage() & @WebGPU.BUFFER_USAGE_COPY_DST) != 0U)
+  let readback = ibuf.read()
+  assert_eq(readback.length(), 8)
+  assert_eq(readback[0], b'\x00')
+  assert_eq(readback[2], b'\x01')
+  assert_eq(readback[4], b'\x02')
+  assert_eq(readback[6], b'\x00')
+  ibuf.destroy()
+
+  // Texture and QuerySet getters.
+  let tex = dev.create_texture(
+    width=8U,
+    height=4U,
+    depth_or_array_layers=2U,
+    dimension=@WebGPU.TextureDimension::D2,
+    mip_level_count=2U,
+    sample_count=1U,
+    format=@WebGPU.TextureFormat::RGBA8Unorm,
+    usage=@WebGPU.TEXTURE_USAGE_TEXTURE_BINDING | @WebGPU.TEXTURE_USAGE_COPY_DST,
+  )
+  assert_eq(tex.width(), 8U)
+  assert_eq(tex.height(), 4U)
+  assert_eq(tex.depth_or_array_layers(), 2U)
+  assert_eq(tex.dimension(), @WebGPU.TextureDimension::D2)
+  assert_eq(tex.mip_level_count(), 2U)
+  assert_eq(tex.sample_count(), 1U)
+  assert_eq(tex.format(), @WebGPU.TextureFormat::RGBA8Unorm)
+  assert_true((tex.usage() & @WebGPU.TEXTURE_USAGE_TEXTURE_BINDING) != 0U)
+  tex.destroy()
+
+  let qs = dev.create_query_set(type_=@WebGPU.QueryType::Occlusion, count=4U)
+  assert_eq(qs.type_(), @WebGPU.QueryType::Occlusion)
+  assert_eq(qs.count(), 4U)
+  qs.destroy()
+
+  // All 7 handle types support `.release()` and drop entries from executor maps.
+  let shader = dev.create_shader_module(
+    "@compute @workgroup_size(1) fn main() {}",
+  )
+  let sampler = dev.create_sampler()
+  let bgl = dev.create_bind_group_layout([])
+  let pl = dev.create_pipeline_layout([bgl])
+  let bg = dev.create_bind_group(bgl, [])
+  let rp = dev.create_render_pipeline(layout=pl, shader)
+  let cp = dev.create_compute_pipeline(layout=pl, shader)
+  assert_eq(fake.shaders.length(), 1)
+  assert_eq(fake.samplers.length(), 1)
+  assert_eq(fake.bind_group_layouts.length(), 1)
+  assert_eq(fake.bind_groups.length(), 1)
+  assert_eq(fake.render_pipelines.length(), 1)
+  assert_eq(fake.compute_pipelines.length(), 1)
+
+  bg.release()
+  rp.release()
+  cp.release()
+  pl.release()
+  bgl.release()
+  sampler.release()
+  shader.release()
+  assert_eq(fake.shaders.length(), 0)
+  assert_eq(fake.samplers.length(), 0)
+  assert_eq(fake.bind_group_layouts.length(), 0)
+  assert_eq(fake.bind_groups.length(), 0)
+  assert_eq(fake.render_pipelines.length(), 0)
+  assert_eq(fake.compute_pipelines.length(), 0)
+
+  // Surface options: preserve_drawing_buffer & alpha_opaque.
+  let canvas = dev.get_canvas_context(7, width=32U, height=32U)
+  assert_true(canvas.preserve_drawing_buffer())
+  assert_true(canvas.alpha_opaque())
+  canvas.set_preserve_drawing_buffer(false)
+  assert_false(canvas.preserve_drawing_buffer())
+  canvas.set_alpha_opaque(false)
+  assert_false(canvas.alpha_opaque())
+  canvas.unconfigure()
 }

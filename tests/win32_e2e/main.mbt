@@ -1,7 +1,7 @@
 ///|
 /// Windows 11 Native E2E runner: real `opraying/win32` `Winuser::WindowClass` +
 /// `Winuser::Window` (`HWND`) + `Libloaderapi::get_module_handle` (`HINSTANCE`)
-/// wired into `WgpuRuntime` (`GpuSurfaceSource::WindowsHwnd`) running all 16/16
+/// wired into `WgpuRuntime` (`GpuSurfaceSource::WindowsHwnd`) running all 17/17
 /// W3C WebGPU conformance suites on real D3D12 hardware.
 
 ///|
@@ -156,7 +156,7 @@ fn run_for_backend(want_backend : String, test_hwnd~ : Bool) -> Unit {
     host.resize(id, w, h)
   })
   println("win32-native-\{want_backend}: " + summary.to_json_string())
-  if !summary.is_ok() || summary.passed != 16 || summary.failed != 0 {
+  if !summary.is_ok() || summary.passed != 17 || summary.failed != 0 {
     abort("win32-e2e conformance failed: " + summary.to_json_string())
   }
 
@@ -181,9 +181,9 @@ fn run_for_backend(want_backend : String, test_hwnd~ : Bool) -> Unit {
       )
     }
     c.unconfigure()
-    println("win32-e2e(\{want_backend}): ok (16/16 + :direct HWND swapchain)")
+    println("win32-e2e(\{want_backend}): ok (17/17 + :direct HWND swapchain)")
   } else {
-    println("win32-e2e(\{want_backend}): ok (16/16)")
+    println("win32-e2e(\{want_backend}): ok (17/17)")
   }
 }
 
@@ -192,7 +192,7 @@ fn run_for_backend(want_backend : String, test_hwnd~ : Bool) -> Unit {
 fn run_windows_e2e() -> Unit {
   // Vulkan exercises real Winuser HWND :direct swapchain even over headless SSH.
   run_for_backend("vulkan", test_hwnd=true)
-  // DX12 exercises all 16/16 W3C GPU conformance suites on native Direct3D 12
+  // DX12 exercises all 17/17 W3C GPU conformance suites on native Direct3D 12
   // (DXGI flip-model HWND swapchains require an interactive DWM session).
   run_for_backend("dx12", test_hwnd=false)
 }

@@ -820,28 +820,24 @@ fn js_tex_bpp(fmt : @gpu.TextureFormat) -> UInt32 {
 
 ///|
 fn js_f16_to_u8(lo : Byte, hi : Byte) -> Byte {
-  let bits = lo.to_uint() | (hi.to_uint() << 8)
-  let sign = (bits >> 15) & 1U
-  if sign != 0U {
+  let bits = lo.to_int() | (hi.to_int() << 8)
+  if (bits & 0x8000) != 0 {
     return b'\x00'
   }
-  let exp = ((bits >> 10) & 0x1FU).reinterpret_as_int()
-  let frac = (bits & 0x3FFU).to_double()
-  let val = if exp == 0 {
-    frac / 1024.0 * 0.00006103515625
-  } else if exp == 31 {
-    1.0
-  } else {
-    let mant = 1.0 + frac / 1024.0
-    let shift = exp - 15
-    if shift >= 0 {
-      mant * (1 << shift).to_double()
-    } else {
-      mant / (1 << -shift).to_double()
-    }
+  let exp = (bits >> 10) & 0x1F
+  let mant = bits & 0x3FF
+  if exp == 31 {
+    return if mant != 0 { b'\x00' } else { b'\xff' }
   }
-  let clamped = if val < 0.0 { 0.0 } else if val > 1.0 { 1.0 } else { val }
-  (clamped * 255.0 + 0.5).to_int().to_byte()
+  if exp >= 15 {
+    return b'\xff'
+  }
+  if exp <= 5 {
+    return b'\x00'
+  }
+  let sig = 1024 | mant
+  let shift = 25 - exp
+  ((sig * 255 + (1 << (shift - 1))) >> shift).to_byte()
 }
 
 ///|
@@ -856,12 +852,20 @@ fn js_convert_rows_to_rgba8(
   let w = width.reinterpret_as_int()
   let h = height.reinterpret_as_int()
   let p = pitch.reinterpret_as_int()
-  let out = FixedArray::make(w * h * 4, b'\x00')
+  let row_bytes = w * 4
+  let total_bytes = row_bytes * h
+  if !alpha_opaque && p == row_bytes && raw.length() == total_bytes {
+    match fmt {
+      BGRA8Unorm | BGRA8UnormSrgb | RGBA16Float => ()
+      _ => return raw
+    }
+  }
+  let out = FixedArray::make(total_bytes, b'\x00')
   match fmt {
     BGRA8Unorm | BGRA8UnormSrgb =>
       for row = 0; row < h; row = row + 1 {
         let src_row = row * p
-        let dst_row = row * w * 4
+        let dst_row = row * row_bytes
         for col = 0; col < w; col = col + 1 {
           let s = src_row + col * 4
           let d = dst_row + col * 4
@@ -874,7 +878,7 @@ fn js_convert_rows_to_rgba8(
     RGBA16Float =>
       for row = 0; row < h; row = row + 1 {
         let src_row = row * p
-        let dst_row = row * w * 4
+        let dst_row = row * row_bytes
         for col = 0; col < w; col = col + 1 {
           let s = src_row + col * 8
           let d = dst_row + col * 4
@@ -889,20 +893,26 @@ fn js_convert_rows_to_rgba8(
         }
       }
     _ =>
-      for row = 0; row < h; row = row + 1 {
-        let src_row = row * p
-        let dst_row = row * w * 4
-        for col = 0; col < w; col = col + 1 {
-          let s = src_row + col * 4
-          let d = dst_row + col * 4
-          out[d] = raw[s]
-          out[d + 1] = raw[s + 1]
-          out[d + 2] = raw[s + 2]
-          out[d + 3] = if alpha_opaque { b'\xff' } else { raw[s + 3] }
+      if !alpha_opaque {
+        for row = 0; row < h; row = row + 1 {
+          out.blit_from_bytes(row * row_bytes, raw, row * p, row_bytes)
+        }
+      } else {
+        for row = 0; row < h; row = row + 1 {
+          let src_row = row * p
+          let dst_row = row * row_bytes
+          for col = 0; col < w; col = col + 1 {
+            let s = src_row + col * 4
+            let d = dst_row + col * 4
+            out[d] = raw[s]
+            out[d + 1] = raw[s + 1]
+            out[d + 2] = raw[s + 2]
+            out[d + 3] = b'\xff'
+          }
         }
       }
   }
-  Bytes::from_array(out[:])
+  out.unsafe_reinterpret_as_bytes()
 }
 
 ///|
@@ -1099,4 +1109,61 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn destroy_query_set(
     }
     None => ()
   }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_shader(
+  self,
+  handle,
+) {
+  let _ = self.shaders.remove(handle)
+  let _ = self.compilation_infos.remove(handle)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_sampler(
+  self,
+  handle,
+) {
+  let _ = self.samplers.remove(handle)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_bind_group_layout(
+  self,
+  handle,
+) {
+  let _ = self.bind_group_layouts.remove(handle)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_pipeline_layout(
+  self,
+  handle,
+) {
+  let _ = self.pipeline_layouts.remove(handle)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_bind_group(
+  self,
+  handle,
+) {
+  let _ = self.bind_groups.remove(handle)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_render_pipeline(
+  self,
+  handle,
+) {
+  let _ = self.render_pipelines.remove(handle)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_compute_pipeline(
+  self,
+  handle,
+) {
+  let _ = self.compute_pipelines.remove(handle)
 }

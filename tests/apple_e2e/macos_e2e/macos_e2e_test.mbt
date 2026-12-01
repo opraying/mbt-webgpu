@@ -5,7 +5,7 @@
 ///    `WebGpuExecutor` bundle against real Apple WebKit `navigator.gpu` -> Metal.
 
 ///|
-test "macOS AppKit NSWindow + NSView + CAMetalLayer runs full 16/16 W3C conformance" {
+test "macOS AppKit NSWindow + NSView + CAMetalLayer runs full 17/17 W3C conformance" {
   let app = @AppKit.ns_app()
   let _ = app.set_activation_policy(
     @AppKit.NSApplicationActivationPolicyProhibited,
@@ -62,12 +62,12 @@ test "macOS AppKit NSWindow + NSView + CAMetalLayer runs full 16/16 W3C conforma
       "macOS AppKit NSWindow conformance failed: " + summary.to_json_string(),
     )
   }
-  assert_eq(summary.passed, 16)
+  assert_eq(summary.passed, 17)
   assert_eq(summary.failed, 0)
 }
 
 ///|
-test "macOS WKWebView runs compiled --target js WebGpuExecutor 16/16 W3C conformance on Metal" {
+test "macOS WKWebView runs compiled --target js WebGpuExecutor 17/17 W3C conformance on Metal" {
   let bundle_path = match @env.get_env_var("MBT_WEBGPU_JS_BUNDLE") {
     Some(p) if p.length() > 0 => p
     _ =>
@@ -128,7 +128,7 @@ test "macOS WKWebView runs compiled --target js WebGpuExecutor 16/16 W3C conform
       Object(map) => {
         assert_eq(map.get("ok"), Some(Json::boolean(true)))
         assert_eq(map.get("backend"), Some(Json::string("webgpu")))
-        assert_eq(map.get("passed"), Some(Json::number(16.0)))
+        assert_eq(map.get("passed"), Some(Json::number(17.0)))
         assert_eq(map.get("failed"), Some(Json::number(0.0)))
       }
       _ => fail("unexpected WKWebView JSON: " + json_str)

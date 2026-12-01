@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0
+
+- **Memory & GPU Resource Lifecycle (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:
+  - Added explicit `.release()` methods across all remaining GPU handle types (`GpuShaderModule`, `GpuSampler`, `GpuBindGroupLayout`, `GpuPipelineLayout`, `GpuBindGroup`, `GpuRenderPipeline`, `GpuComputePipeline`), backed by default-implemented `GpuExecutor::release_*` trait methods (100% additive; zero breaking changes for external executors).
+  - Upgraded `WebGpuExecutor::dispose` to destroy all tracked browser `GPUBuffer`, `GPUTexture`, `GPUQuerySet`, staging buffer, and `GPUCanvasContext` resources and `GPUDevice`, and added `WebGpuExecutor::destroy()` matching `WgpuExecutor::destroy()`.
+  - Added a bounded `MAP_READ | COPY_DST` staging buffer pool (up to 8 bucketed buffers `<= 16 MiB`) in `WgpuExecutor`, immediately recycling unmapped staging buffers in `map_read_poll`, `read_buffer`, and `read_rows_at`, and draining completed `on_submitted_work_done` callbacks in `queue_submit` and `present_frame`.
+- **Internal Performance Optimizations (`WebGPUNative`, `WebGPUBrowser`)**:
+  - Added `GpuCanvasContext::set_preserve_drawing_buffer(Bool)` and `set_alpha_opaque(Bool)`; setting `preserve_drawing_buffer(false)` skips per-frame full-screen snapshot VRAM allocation, `copy_texture_to_texture`, and extra `wgpuQueueSubmit` on `:direct` surfaces. Cached snapshot dimensions/format on `RegionSurface` (eliminating 3 FFI calls/frame) and changed `present_surface` view cleanup from `O(total_views)` to `O(active_surface_views)`.
+  - Eliminated redundant full-buffer copies in `WgpuExecutor::write_buffer`, rewrote unaligned `write_texture` row padding with `FixedArray::make` + `blit_from_bytes` + `unsafe_reinterpret_as_bytes()`, added an O(1) zero-copy `RGBA8Unorm` readback fast path in both `WebGPUNative::to_rgba8` and `WebGPUBrowser::js_convert_rows_to_rgba8`, and replaced `RGBA16Float` `@math.pow` per-channel decoding with pure integer bit-shift conversion (dropping the `moonbitlang/core/math` dependency from `WebGPUNative`).
+- **Ergonomic W3C Public API (`WebGPU`, `WebGPUNative`)**:
+  - Added `WgpuRuntime::headless(backend? : String)` for windowless compute/offscreen workloads.
+  - Added `GpuDevice::create_buffer_init` (auto 4-byte alignment + `COPY_DST`), zero-FFI typed array codecs (`f32_array_to_bytes`, `u32_array_to_bytes`, `i32_array_to_bytes`, `u16_array_to_bytes`, `bytes_to_f32_array`, `bytes_to_u32_array`, `bytes_to_i32_array`), and W3C property getters (`GpuDevice::{limits, features, has_feature, adapter_info, backend, preferred_canvas_format}`, `GpuBuffer::{size, usage}`, `GpuTexture::{width, height, depth_or_array_layers, dimension, mip_level_count, sample_count, format, usage}`, `GpuQuerySet::{type_, count}`).
+  - Expanded shared W3C conformance suite to **17/17** (`17_lifecycle_typed_buffers_and_surface_modes`) verified across all native and browser/WebView targets.
+
 ## 0.4.0
 
 - **Async W3C Readback, Pipelines, Render Bundles & 3D/Array Copies (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:

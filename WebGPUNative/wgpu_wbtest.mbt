@@ -612,3 +612,99 @@ test "HGP1 submitFrameBatch renders the exact same triangle pixel as multi-hop G
   assert_eq(rgba_b, rgba_a)
   gpu.destroy()
 }
+
+///|
+test "0.5.0 WgpuRuntime::headless, staging buffer pool reuse, resource release, and fast pixel conversion" {
+  let rt = WgpuRuntime::headless()
+  defer rt.destroy()
+  let exec = rt.executor()
+  let ctx = rt.context()
+  let dev = ctx.device()
+
+  // Staging pool reuse across repeated read_buffer + read_async_bytes calls.
+  let buf = dev.create_buffer_init(
+    @gpu.u32_array_to_bytes([10U, 20U, 30U, 40U])[:],
+    usage=@gpu.BUFFER_USAGE_STORAGE | @gpu.BUFFER_USAGE_COPY_SRC,
+  )
+  defer buf.destroy()
+  for _i = 0; _i < 10; _i = _i + 1 {
+    let bytes = buf.read()
+    assert_eq(@gpu.bytes_to_u32_array(bytes[:]), [10U, 20U, 30U, 40U])
+  }
+  // Pool holds 1 reused 256-byte staging buffer instead of leaking or thrashing 10 buffers.
+  assert_eq(exec.staging_pool.length(), 1)
+
+  // Async readback also recycles staging buffer immediately in map_read_poll.
+  let pending = buf.read_async()
+  let mut got : Bytes? = None
+  for _i = 0; _i < 1000 && got is None; _i = _i + 1 {
+    match pending.poll() {
+      Ready(b) => got = Some(b)
+      Failed => fail("async read failed")
+      Pending => dev.poll()
+    }
+  }
+  assert_eq(@gpu.bytes_to_u32_array(got.unwrap()[:]), [10U, 20U, 30U, 40U])
+  assert_eq(exec.staging_pool.length(), 1)
+  pending.cancel()
+
+  // Explicit .release() empties all 7 native resource maps.
+  let shader = dev.create_shader_module(
+    (
+      #|@group(0) @binding(0) var<storage, read_write> data: array<u32, 4>;
+      #|@compute @workgroup_size(4)
+      #|fn main(@builtin(global_invocation_id) id: vec3u) {
+      #|  data[id.x] = data[id.x] + 1u;
+      #|}
+    ),
+  )
+  let sampler = dev.create_sampler()
+  let cp = dev.create_compute_pipeline(shader, entry_point="main")
+  let bgl = cp.get_bind_group_layout(0U)
+  let pl = dev.create_pipeline_layout([bgl])
+  let bg = dev.create_bind_group(bgl, [
+    { binding: 0U, resource: buf.as_binding(), },
+  ])
+  assert_eq(exec.shaders.length(), 1)
+  assert_eq(exec.samplers.length(), 1)
+  assert_eq(exec.compute_pipelines.length(), 1)
+  assert_eq(exec.bind_group_layouts.length(), 1)
+  assert_eq(exec.pipeline_layouts.length(), 1)
+  assert_eq(exec.bind_groups.length(), 1)
+
+  bg.release()
+  pl.release()
+  bgl.release()
+  cp.release()
+  sampler.release()
+  shader.release()
+  assert_eq(exec.shaders.length(), 0)
+  assert_eq(exec.samplers.length(), 0)
+  assert_eq(exec.compute_pipelines.length(), 0)
+  assert_eq(exec.bind_group_layouts.length(), 0)
+  assert_eq(exec.pipeline_layouts.length(), 0)
+  assert_eq(exec.bind_groups.length(), 0)
+
+  // Fast integer binary16 -> unorm8 edge cases + O(1) RGBA8 zero-copy fast path.
+  let rgba_src = b"\x11\x22\x33\x44\x55\x66\x77\x88"
+  let rgba_out = to_rgba8(
+    @gpu.TextureFormat::RGBA8Unorm,
+    rgba_src,
+    2U,
+    1U,
+    false,
+  )
+  assert_eq(rgba_out, rgba_src)
+
+  // binary16 values: 0.0 (0x0000), 0.25 (0x3400), 0.5 (0x3800), 0.75 (0x3A00),
+  // 1.0 (0x3C00), 2.0 (0x4000 -> clamped 255), -1.0 (0xBC00 -> 0), NaN (0x7E00 -> 0).
+  let f16_texels = b"\x00\x00\x00\x34\x00\x38\x00\x3a\x00\x3c\x00\x40\x00\xbc\x00\x7e"
+  let f16_rgba = to_rgba8(
+    @gpu.TextureFormat::RGBA16Float,
+    f16_texels,
+    2U,
+    1U,
+    false,
+  )
+  assert_eq(f16_rgba, b"\x00\x40\x80\xbf\xff\xff\x00\x00")
+}
