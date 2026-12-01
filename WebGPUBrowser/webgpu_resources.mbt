@@ -29,34 +29,39 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_bind_group_layout(
   handle,
   desc,
 ) {
-  let entries : Array[@WebGPU.GPUBindGroupLayoutEntry] = []
+  let entries = js_new_arr()
   for e in desc.entries {
-    let binding = e.binding.reinterpret_as_int()
-    let visibility = e.visibility.reinterpret_as_int()
-    let entry = match e.layout {
+    let entry = js_new_obj()
+    js_set_u32(entry, "binding", e.binding)
+    js_set_u32(entry, "visibility", e.visibility)
+    match e.layout {
       Buffer(btype) => {
+        let buf = js_new_obj()
         let type_ = match btype {
           Uniform => "uniform"
           Storage => "storage"
           ReadOnlyStorage => "read-only-storage"
         }
-        @WebGPU.GPUBindGroupLayoutEntry::buffer(
-          binding~,
-          visibility~,
-          type_~,
-          has_dynamic_offset=e.has_dynamic_offset,
-          min_binding_size?=e.min_binding_size.map(fn(s) { s.to_int() }),
-        )
+        js_set_str(buf, "type", type_)
+        js_set_bool(buf, "hasDynamicOffset", e.has_dynamic_offset)
+        match e.min_binding_size {
+          Some(s) => js_set_f64(buf, "minBindingSize", s.to_double())
+          None => ()
+        }
+        js_set(entry, "buffer", buf)
       }
       Sampler(stype) => {
+        let smp = js_new_obj()
         let type_ = match stype {
           Filtering => "filtering"
           NonFiltering => "non-filtering"
           Comparison => "comparison"
         }
-        @WebGPU.GPUBindGroupLayoutEntry::sampler(binding~, visibility~, type_~)
+        js_set_str(smp, "type", type_)
+        js_set(entry, "sampler", smp)
       }
       Texture(sample_type~, view_dimension~, multisampled~) => {
+        let tex = js_new_obj()
         let st = match sample_type {
           Float => "float"
           UnfilterableFloat => "unfilterable-float"
@@ -64,38 +69,38 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_bind_group_layout(
           Sint => "sint"
           Uint => "uint"
         }
-        @WebGPU.GPUBindGroupLayoutEntry::texture(
-          binding~,
-          visibility~,
-          sample_type=st,
-          view_dimension=to_web_view_dim_str(view_dimension),
-          multisampled~,
-        )
+        js_set_str(tex, "sampleType", st)
+        js_set_str(tex, "viewDimension", to_web_view_dim_str(view_dimension))
+        js_set_bool(tex, "multisampled", multisampled)
+        js_set(entry, "texture", tex)
       }
       StorageTexture(format~, access~, view_dimension~) => {
+        let stex = js_new_obj()
         let acc = match access {
           WriteOnly => "write-only"
           ReadOnly => "read-only"
           ReadWrite => "read-write"
         }
-        @WebGPU.GPUBindGroupLayoutEntry::storage_texture(
-          binding~,
-          visibility~,
-          access=acc,
-          format=format.name(),
-          view_dimension=to_web_view_dim_str(view_dimension),
-        )
+        js_set_str(stex, "access", acc)
+        js_set_str(stex, "format", format.name())
+        js_set_str(stex, "viewDimension", to_web_view_dim_str(view_dimension))
+        js_set(entry, "storageTexture", stex)
       }
     }
-    entries.push(entry)
+    js_arr_push(entries, entry)
   }
-  let bgl = self.device.create_bind_group_layout_typed(
-    label?=desc.label,
-    entries~,
-  ) catch {
-    e => raise js_err(e)
+  let bgl_desc = js_new_obj()
+  match desc.label {
+    Some(l) => js_set_str(bgl_desc, "label", l)
+    None => ()
   }
-  self.bind_group_layouts.set(handle, bgl)
+  js_set(bgl_desc, "entries", entries)
+  let raw = self.device
+    .as_any()
+    .call_method("createBindGroupLayout", [bgl_desc]) catch {
+      e => raise js_err(e)
+    }
+  self.bind_group_layouts.set(handle, @JsRuntime.identity(raw))
 }
 
 ///|
@@ -131,40 +136,44 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_bind_group(
     None =>
       raise @gpu.GpuError::GpuError("unknown bind group layout \{desc.layout}")
   }
-  let entries : Array[@WebGPU.GPUBindGroupEntry] = []
+  let entries = js_new_arr()
   for e in desc.entries {
-    let binding = e.binding.reinterpret_as_int()
-    let entry = match e.resource {
-      Buffer(buffer~, offset~, size~) =>
-        @WebGPU.GPUBindGroupEntry::buffer(
-          binding~,
-          buffer=self.lookup_buffer(buffer),
-          offset=offset.to_int(),
-          size?=size.map(fn(s) { s.to_int() }),
-        )
+    let entry = js_new_obj()
+    js_set_u32(entry, "binding", e.binding)
+    match e.resource {
+      Buffer(buffer~, offset~, size~) => {
+        let res = js_new_obj()
+        js_set(res, "buffer", self.lookup_buffer(buffer).as_any())
+        js_set_f64(res, "offset", offset.to_double())
+        match size {
+          Some(s) => js_set_f64(res, "size", s.to_double())
+          None => ()
+        }
+        js_set(entry, "resource", res)
+      }
       TextureView(vid) | StorageTextureView(vid) =>
-        @WebGPU.GPUBindGroupEntry::texture_view(
-          binding~,
-          view=self.lookup_view(vid),
-        )
+        js_set(entry, "resource", self.lookup_view(vid).as_any())
       Sampler(sid) => {
         let smp = match self.samplers.get(sid) {
           Some(s) => s
           None => raise @gpu.GpuError::GpuError("unknown sampler \{sid}")
         }
-        @WebGPU.GPUBindGroupEntry::sampler(binding~, sampler=smp)
+        js_set(entry, "resource", smp.as_any())
       }
     }
-    entries.push(entry)
+    js_arr_push(entries, entry)
   }
-  let bg = self.device.create_bind_group_typed(
-    label?=desc.label,
-    layout~,
-    entries~,
-  ) catch {
-    e => raise js_err(e)
+  let bg_desc = js_new_obj()
+  match desc.label {
+    Some(l) => js_set_str(bg_desc, "label", l)
+    None => ()
   }
-  self.bind_groups.set(handle, bg)
+  js_set(bg_desc, "layout", layout.as_any())
+  js_set(bg_desc, "entries", entries)
+  let raw = self.device.as_any().call_method("createBindGroup", [bg_desc]) catch {
+      e => raise js_err(e)
+    }
+  self.bind_groups.set(handle, @JsRuntime.identity(raw))
 }
 
 ///|
@@ -180,46 +189,47 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_render_pipeline(
         "unknown vertex shader \{desc.vertex_module}",
       )
   }
-  let layout : @WebGPU.GPUPipelineLayoutMode = if desc.layout == 0U {
-    @WebGPU.GPUPipelineLayoutMode::Auto
+  let rp_desc = js_new_obj()
+  match desc.label {
+    Some(l) => js_set_str(rp_desc, "label", l)
+    None => ()
+  }
+  if desc.layout == 0U {
+    js_set_str(rp_desc, "layout", "auto")
   } else {
     match self.pipeline_layouts.get(desc.layout) {
-      Some(pl) => @WebGPU.GPUPipelineLayoutMode::Explicit(pl)
+      Some(pl) => js_set(rp_desc, "layout", pl.as_any())
       None =>
         raise @gpu.GpuError::GpuError("unknown pipeline layout \{desc.layout}")
     }
   }
-  let vbufs : Array[@WebGPU.GPUVertexBufferLayout] = []
+  let vbufs = js_new_arr()
   for vb in desc.vertex_buffers {
-    let attrs : Array[@WebGPU.GPUVertexAttribute] = []
+    let attrs = js_new_arr()
     for a in vb.attributes {
-      attrs.push(
-        @WebGPU.GPUVertexAttribute::new(
-          format=a.format.name(),
-          offset=a.offset.to_int(),
-          shader_location=a.shader_location.reinterpret_as_int(),
-        ),
-      )
+      let attr = js_new_obj()
+      js_set_str(attr, "format", a.format.name())
+      js_set_f64(attr, "offset", a.offset.to_double())
+      js_set_u32(attr, "shaderLocation", a.shader_location)
+      js_arr_push(attrs, attr)
     }
     let sm = match vb.step_mode {
       Vertex => "vertex"
       Instance => "instance"
     }
-    vbufs.push(
-      @WebGPU.GPUVertexBufferLayout::new(
-        array_stride=vb.array_stride.to_int(),
-        step_mode=sm,
-        attributes=attrs,
-      ),
-    )
+    let vbo = js_new_obj()
+    js_set_f64(vbo, "arrayStride", vb.array_stride.to_double())
+    js_set_str(vbo, "stepMode", sm)
+    js_set(vbo, "attributes", attrs)
+    js_arr_push(vbufs, vbo)
   }
-  let vertex = @WebGPU.GPUVertexState::new(
-    shader=v_mod,
-    entry_point=desc.vertex_entry_point,
-    buffers=vbufs,
-  )
-  let fragment : @WebGPU.GPUFragmentState? = match desc.fragment {
-    None => None
+  let vertex = js_new_obj()
+  js_set(vertex, "module", v_mod.as_any())
+  js_set_str(vertex, "entryPoint", desc.vertex_entry_point)
+  js_set(vertex, "buffers", vbufs)
+  js_set(rp_desc, "vertex", vertex)
+  match desc.fragment {
+    None => ()
     Some(frag) => {
       let f_mod = match self.shaders.get(frag.shader) {
         Some(m) => m
@@ -228,93 +238,119 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_render_pipeline(
             "unknown fragment shader \{frag.shader}",
           )
       }
-      let targets : Array[@WebGPU.GPUColorTargetState?] = []
+      let targets = js_new_arr()
       for t_opt in frag.targets {
         match t_opt {
-          None => targets.push(None)
+          None => js_arr_push(targets, @JsRuntime.null())
           Some(t) => {
-            let blend = t.blend.map(fn(b) {
-              @WebGPU.GPUBlendState::new(
-                color=@WebGPU.GPUBlendComponent::new(
-                  operation=to_web_blend_op(b.color.operation),
-                  src_factor=to_web_blend_factor(b.color.src_factor),
-                  dst_factor=to_web_blend_factor(b.color.dst_factor),
-                ),
-                alpha=@WebGPU.GPUBlendComponent::new(
-                  operation=to_web_blend_op(b.alpha.operation),
-                  src_factor=to_web_blend_factor(b.alpha.src_factor),
-                  dst_factor=to_web_blend_factor(b.alpha.dst_factor),
-                ),
-              )
-            })
-            targets.push(
-              Some(
-                @WebGPU.GPUColorTargetState::new(
-                  format=to_web_texture_format(t.format),
-                  blend?,
-                  write_mask=t.write_mask.reinterpret_as_int(),
-                ),
-              ),
-            )
+            let _ = to_web_texture_format(t.format)
+            let to = js_new_obj()
+            js_set_str(to, "format", t.format.name())
+            js_set_u32(to, "writeMask", t.write_mask)
+            match t.blend {
+              Some(b) => {
+                let bo = js_new_obj()
+                let co = js_new_obj()
+                js_set_str(co, "operation", to_web_blend_op(b.color.operation))
+                js_set_str(
+                  co,
+                  "srcFactor",
+                  to_web_blend_factor(b.color.src_factor),
+                )
+                js_set_str(
+                  co,
+                  "dstFactor",
+                  to_web_blend_factor(b.color.dst_factor),
+                )
+                let ao = js_new_obj()
+                js_set_str(ao, "operation", to_web_blend_op(b.alpha.operation))
+                js_set_str(
+                  ao,
+                  "srcFactor",
+                  to_web_blend_factor(b.alpha.src_factor),
+                )
+                js_set_str(
+                  ao,
+                  "dstFactor",
+                  to_web_blend_factor(b.alpha.dst_factor),
+                )
+                js_set(bo, "color", co)
+                js_set(bo, "alpha", ao)
+                js_set(to, "blend", bo)
+              }
+              None => ()
+            }
+            js_arr_push(targets, to)
           }
         }
       }
-      Some(
-        @WebGPU.GPUFragmentState::new(
-          shader=f_mod,
-          entry_point=frag.entry_point,
-          targets~,
-        ),
-      )
+      let f_obj = js_new_obj()
+      js_set(f_obj, "module", f_mod.as_any())
+      js_set_str(f_obj, "entryPoint", frag.entry_point)
+      js_set(f_obj, "targets", targets)
+      js_set(rp_desc, "fragment", f_obj)
     }
   }
-  let prim = @WebGPU.GPUPrimitiveState::new(
-    topology=to_web_topology(desc.primitive.topology),
-    strip_index_format?=desc.primitive.strip_index_format.map(
-      to_web_index_format,
-    ),
-    front_face=match desc.primitive.front_face {
-      CCW => @WebGPU.GPUFrontFace::Ccw
-      CW => @WebGPU.GPUFrontFace::Cw
+  let prim = js_new_obj()
+  js_set_str(prim, "topology", to_web_topology_str(desc.primitive.topology))
+  match desc.primitive.strip_index_format {
+    Some(f) => js_set_str(prim, "stripIndexFormat", to_web_index_format_str(f))
+    None => ()
+  }
+  js_set_str(
+    prim,
+    "frontFace",
+    match desc.primitive.front_face {
+      CCW => "ccw"
+      CW => "cw"
     },
-    cull_mode=match desc.primitive.cull_mode {
-      NoCull => @WebGPU.GPUCullMode::None
-      Front => @WebGPU.GPUCullMode::Front
-      Back => @WebGPU.GPUCullMode::Back
-    },
-    unclipped_depth=desc.primitive.unclipped_depth,
   )
-  let ds : @WebGPU.GPUDepthStencilState? = match desc.depth_stencil {
-    None => None
-    Some(d) =>
-      Some(
-        @WebGPU.GPUDepthStencilState::new(
-          format=to_web_texture_format(d.format),
-          depth_write_enabled=d.depth_write_enabled,
-          depth_compare=to_web_compare(d.depth_compare),
-          depth_bias=d.depth_bias,
-          depth_bias_slope_scale=d.depth_bias_slope_scale.to_double(),
-          depth_bias_clamp=d.depth_bias_clamp.to_double(),
-        ),
+  js_set_str(
+    prim,
+    "cullMode",
+    match desc.primitive.cull_mode {
+      NoCull => "none"
+      Front => "front"
+      Back => "back"
+    },
+  )
+  js_set_bool(prim, "unclippedDepth", desc.primitive.unclipped_depth)
+  js_set(rp_desc, "primitive", prim)
+  match desc.depth_stencil {
+    None => ()
+    Some(d) => {
+      let _ = to_web_texture_format(d.format)
+      let ds = js_new_obj()
+      js_set_str(ds, "format", d.format.name())
+      js_set_bool(ds, "depthWriteEnabled", d.depth_write_enabled)
+      js_set_str(ds, "depthCompare", to_web_compare_str(d.depth_compare))
+      js_set(ds, "stencilFront", to_web_stencil_face_obj(d.stencil_front))
+      js_set(ds, "stencilBack", to_web_stencil_face_obj(d.stencil_back))
+      js_set_u32(ds, "stencilReadMask", d.stencil_read_mask)
+      js_set_u32(ds, "stencilWriteMask", d.stencil_write_mask)
+      js_set_int(ds, "depthBias", d.depth_bias)
+      js_set_f64(
+        ds,
+        "depthBiasSlopeScale",
+        d.depth_bias_slope_scale.to_double(),
       )
+      js_set_f64(ds, "depthBiasClamp", d.depth_bias_clamp.to_double())
+      js_set(rp_desc, "depthStencil", ds)
+    }
   }
-  let ms = @WebGPU.GPUMultisampleState::new(
-    count=desc.multisample.count.reinterpret_as_int(),
-    mask=desc.multisample.mask.reinterpret_as_int(),
-    alpha_to_coverage_enabled=desc.multisample.alpha_to_coverage_enabled,
+  let ms = js_new_obj()
+  js_set_u32(ms, "count", desc.multisample.count)
+  js_set_u32(ms, "mask", desc.multisample.mask)
+  js_set_bool(
+    ms,
+    "alphaToCoverageEnabled",
+    desc.multisample.alpha_to_coverage_enabled,
   )
-  let rp = self.device.create_render_pipeline_typed(
-    label?=desc.label,
-    layout~,
-    vertex~,
-    primitive=prim,
-    depth_stencil?=ds,
-    multisample=ms,
-    fragment?,
-  ) catch {
-    e => raise js_err(e)
-  }
-  self.render_pipelines.set(handle, rp)
+  js_set(rp_desc, "multisample", ms)
+  let raw = self.device.as_any().call_method("createRenderPipeline", [rp_desc]) catch {
+      e => raise js_err(e)
+    }
+  self.render_pipelines.set(handle, @JsRuntime.identity(raw))
 }
 
 ///|
@@ -372,10 +408,16 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn write_buffer(
   data,
 ) {
   let buf = self.lookup_buffer(handle)
-  let bytes = bytes_from_view(data)
-  self.queue.write_buffer_bytes(buf, offset.to_double(), bytes) catch {
-    e => raise js_err(e)
-  }
+  let view = bytes_view_to_uint8array(data)
+  let _ = self.queue
+    .as_any()
+    .call_method("writeBuffer", [
+      buf.as_any(),
+      @JsRuntime.any(offset.to_double()),
+      view,
+    ]) catch {
+      e => raise js_err(e)
+    }
 }
 
 ///|
@@ -433,7 +475,15 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
   js_promise_then(
     promise,
     fn(_) {
-      let bytes = staging.get_mapped_range_bytes(offset=0, size=size.to_int()) catch {
+      let bytes = try {
+        let ab = staging
+          .as_any()
+          .call_method("getMappedRange", [
+            @JsRuntime.any(0.0),
+            @JsRuntime.any(size.to_double()),
+          ])
+        js_arraybuffer_to_bytes(ab)
+      } catch {
         _ => {
           slot.status = @gpu.MapReadStatus::Failed
           return
@@ -447,6 +497,10 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
     fn(_) { slot.status = @gpu.MapReadStatus::Failed },
   )
 }
+
+///|
+extern "js" fn js_arraybuffer_to_bytes(ab : @JsRuntime.Any) -> Bytes =
+  #| (ab) => new Uint8Array(ab.slice(0))
 
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_poll(self, id) {
@@ -514,6 +568,7 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_texture(
     e => raise js_err(e)
   }
   self.textures.set(handle, tex)
+  self.texture_formats.set(handle, desc.format)
 }
 
 ///|
@@ -526,33 +581,29 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_texture_view(
   let tex = self.lookup_texture(texture)
   let v = match desc {
     Some(d) => {
-      let fmt = match d.format {
-        Some(f) => Some(to_web_texture_format(f))
-        None => None
-      }
-      tex.create_view(
-        label?=d.label,
-        format?=fmt,
-        dimension?=d.dimension.map(to_web_view_dimension),
-        aspect=to_web_aspect(d.aspect),
-        base_mip_level=d.base_mip_level.reinterpret_as_int(),
-        mip_level_count?=d.mip_level_count.map(fn(c) { c.reinterpret_as_int() }),
-        base_array_layer=d.base_array_layer.reinterpret_as_int(),
-        array_layer_count?=d.array_layer_count.map(fn(c) {
-          c.reinterpret_as_int()
-        }),
-      ) catch {
-        e => raise js_err(e)
-      }
+      let view_desc = to_web_view_desc_obj(d)
+      let raw = tex.as_any().call_method("createView", [view_desc]) catch {
+          e => raise js_err(e)
+        }
+      @JsRuntime.identity(raw)
     }
     None => tex.create_view() catch { e => raise js_err(e) }
   }
   self.views.set(view, v)
+  let resolved_format = match desc {
+    Some({ format: Some(f), .. }) => Some(f)
+    _ => self.texture_formats.get(texture)
+  }
+  match resolved_format {
+    Some(f) => self.view_formats.set(view, f)
+    None => ()
+  }
 }
 
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn release_view(self, view) {
   let _ = self.views.remove(view)
+  let _ = self.view_formats.remove(view)
 }
 
 ///|
@@ -566,6 +617,7 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn destroy_texture(
         _ => ()
       }
       let _ = self.textures.remove(handle)
+      let _ = self.texture_formats.remove(handle)
     }
     None => ()
   }
@@ -578,22 +630,27 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn write_texture(
   data,
 ) {
   let tex = self.lookup_texture(desc.texture)
-  let bytes = bytes_from_view(data)
-  self.queue.write_texture_bytes(
-    texture=tex,
-    data=bytes,
-    width=desc.width.reinterpret_as_int(),
-    height=desc.height.reinterpret_as_int(),
-    bytes_per_row=desc.bytes_per_row.reinterpret_as_int(),
-    rows_per_image=desc.height.reinterpret_as_int(),
-    mip_level=desc.mip_level.reinterpret_as_int(),
-    origin=@WebGPU.GPUOrigin3D::new(
-      x=desc.x.reinterpret_as_int(),
-      y=desc.y.reinterpret_as_int(),
-    ),
-  ) catch {
-    e => raise js_err(e)
-  }
+  let view = bytes_view_to_uint8array(data)
+  let dst = js_new_obj()
+  js_set(dst, "texture", tex.as_any())
+  js_set_u32(dst, "mipLevel", desc.mip_level)
+  let origin = js_new_obj()
+  js_set_u32(origin, "x", desc.x)
+  js_set_u32(origin, "y", desc.y)
+  js_set_u32(origin, "z", 0U)
+  js_set(dst, "origin", origin)
+  let layout = js_new_obj()
+  js_set_u32(layout, "bytesPerRow", desc.bytes_per_row)
+  js_set_u32(layout, "rowsPerImage", desc.height)
+  let size = js_new_obj()
+  js_set_u32(size, "width", desc.width)
+  js_set_u32(size, "height", desc.height)
+  js_set_u32(size, "depthOrArrayLayers", 1U)
+  let _ = self.queue
+    .as_any()
+    .call_method("writeTexture", [dst, view, layout, size]) catch {
+      e => raise js_err(e)
+    }
 }
 
 ///|

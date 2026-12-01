@@ -158,63 +158,106 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn begin_render_pass(
   desc,
 ) {
   let rec = self.lookup_encoder(encoder)
-  let colors : Array[@WebGPU.GPURenderPassColorAttachment?] = []
+  let pass_desc = js_new_obj()
+  match desc.label {
+    Some(l) => js_set_str(pass_desc, "label", l)
+    None => ()
+  }
+  let colors = js_new_arr()
   for ca_opt in desc.color_attachments {
     match ca_opt {
-      None => colors.push(None)
+      None => js_arr_push(colors, @JsRuntime.null())
       Some(ca) => {
-        let view = self.lookup_view(ca.view)
-        let resolve_target = match ca.resolve_target {
-          Some(rid) => Some(self.lookup_view(rid))
-          None => None
+        let att = js_new_obj()
+        js_set(att, "view", self.lookup_view(ca.view).as_any())
+        match ca.resolve_target {
+          Some(rid) =>
+            js_set(att, "resolveTarget", self.lookup_view(rid).as_any())
+          None => ()
         }
-        colors.push(
-          Some(
-            @WebGPU.GPURenderPassColorAttachment::new(
-              view~,
-              resolve_target?,
-              clear_value=@WebGPU.GPUColor::new(
-                ca.clear.r,
-                ca.clear.g,
-                ca.clear.b,
-                ca.clear.a,
-              ),
-              load_op=to_web_load_op(ca.load),
-              store_op=to_web_store_op(ca.store),
-            ),
-          ),
-        )
+        let clear = js_new_obj()
+        js_set_f64(clear, "r", ca.clear.r)
+        js_set_f64(clear, "g", ca.clear.g)
+        js_set_f64(clear, "b", ca.clear.b)
+        js_set_f64(clear, "a", ca.clear.a)
+        js_set(att, "clearValue", clear)
+        js_set_str(att, "loadOp", to_web_load_op_str(ca.load))
+        js_set_str(att, "storeOp", to_web_store_op_str(ca.store))
+        js_arr_push(colors, att)
       }
     }
   }
-  let ds : @WebGPU.GPURenderPassDepthStencilAttachment? = match
-    desc.depth_stencil_attachment {
-    None => None
-    Some(d) =>
-      Some(
-        @WebGPU.GPURenderPassDepthStencilAttachment::new(
-          view=self.lookup_view(d.view),
-          depth_clear_value?=d.depth.map(fn(op) { op.clear_value.to_double() }),
-          depth_load_op?=d.depth.map(fn(op) { to_web_load_op(op.load) }),
-          depth_store_op?=d.depth.map(fn(op) { to_web_store_op(op.store) }),
-          depth_read_only=d.depth is None,
-          stencil_clear_value?=d.stencil.map(fn(op) {
-            op.clear_value.reinterpret_as_int()
-          }),
-          stencil_load_op?=d.stencil.map(fn(op) { to_web_load_op(op.load) }),
-          stencil_store_op?=d.stencil.map(fn(op) { to_web_store_op(op.store) }),
-          stencil_read_only=d.stencil is None,
-        ),
-      )
+  js_set(pass_desc, "colorAttachments", colors)
+  match desc.depth_stencil_attachment {
+    None => ()
+    Some(d) => {
+      let ds = js_new_obj()
+      js_set(ds, "view", self.lookup_view(d.view).as_any())
+      let fmt_opt = self.view_formats.get(d.view)
+      let has_depth = match fmt_opt {
+        Some(f) => f.has_depth_aspect()
+        None => true
+      }
+      let has_stencil = match fmt_opt {
+        Some(f) => f.has_stencil_aspect()
+        None => true
+      }
+      match d.depth {
+        Some(op) => {
+          js_set_f64(ds, "depthClearValue", op.clear_value.to_double())
+          js_set_str(ds, "depthLoadOp", to_web_load_op_str(op.load))
+          js_set_str(ds, "depthStoreOp", to_web_store_op_str(op.store))
+          js_set_bool(ds, "depthReadOnly", false)
+        }
+        None => js_set_bool(ds, "depthReadOnly", has_depth)
+      }
+      match d.stencil {
+        Some(op) => {
+          js_set_u32(ds, "stencilClearValue", op.clear_value)
+          js_set_str(ds, "stencilLoadOp", to_web_load_op_str(op.load))
+          js_set_str(ds, "stencilStoreOp", to_web_store_op_str(op.store))
+          js_set_bool(ds, "stencilReadOnly", false)
+        }
+        None => js_set_bool(ds, "stencilReadOnly", has_stencil)
+      }
+      js_set(pass_desc, "depthStencilAttachment", ds)
+    }
   }
-  let pass = rec.encoder.begin_render_pass_typed(
-    label?=desc.label,
-    color_attachments=colors,
-    depth_stencil_attachment?=ds,
-  ) catch {
-    e => raise js_err(e)
+  match desc.occlusion_query_set {
+    Some(qid) =>
+      match self.query_sets.get(qid) {
+        Some(qs) => js_set(pass_desc, "occlusionQuerySet", qs.as_any())
+        None => raise @gpu.GpuError::GpuError("unknown query set \{qid}")
+      }
+    None => ()
   }
-  rec.render = Some(pass)
+  match desc.timestamp_writes {
+    Some(tw) =>
+      match self.query_sets.get(tw.query_set) {
+        Some(qs) => {
+          let tw_obj = js_new_obj()
+          js_set(tw_obj, "querySet", qs.as_any())
+          match tw.beginning_of_pass_write_index {
+            Some(i) => js_set_u32(tw_obj, "beginningOfPassWriteIndex", i)
+            None => ()
+          }
+          match tw.end_of_pass_write_index {
+            Some(i) => js_set_u32(tw_obj, "endOfPassWriteIndex", i)
+            None => ()
+          }
+          js_set(pass_desc, "timestampWrites", tw_obj)
+        }
+        None =>
+          raise @gpu.GpuError::GpuError("unknown query set \{tw.query_set}")
+      }
+    None => ()
+  }
+  let raw_pass = rec.encoder
+    .as_any()
+    .call_method("beginRenderPass", [pass_desc]) catch {
+      e => raise js_err(e)
+    }
+  rec.render = Some(@JsRuntime.identity(raw_pass))
 }
 
 ///|
@@ -239,12 +282,13 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn render_command(
       SetBindGroup(index~, group~, dynamic_offsets~) =>
         match self.bind_groups.get(group) {
           Some(g) => {
-            let offs = dynamic_offsets.map(fn(o) { o.reinterpret_as_int() })
-            pass.set_bind_group(
-              index.reinterpret_as_int(),
-              g,
-              dynamic_offsets=offs,
-            )
+            let offs = js_new_arr()
+            for o in dynamic_offsets {
+              js_arr_push(offs, js_u32(o))
+            }
+            let _ = pass
+              .as_any()
+              .call_method("setBindGroup", [js_u32(index), g.as_any(), offs])
           }
           None => raise @gpu.GpuError::GpuError("unknown bind group \{group}")
         }
@@ -315,15 +359,19 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn render_command(
         pass.set_blend_constant_color(
           @WebGPU.GPUColor::new(color.r, color.g, color.b, color.a),
         )
-      SetStencilReference(r) =>
-        pass.set_stencil_reference(r.reinterpret_as_int())
+      SetStencilReference(r) => {
+        let _ = pass.as_any().call_method("setStencilReference", [js_u32(r)])
+      }
       PushDebugGroup(label) => pass.push_debug_group(label)
       PopDebugGroup => pass.pop_debug_group()
       InsertDebugMarker(label) => pass.insert_debug_marker(label)
       BeginOcclusionQuery(qi) =>
         pass.begin_occlusion_query(qi.reinterpret_as_int())
       EndOcclusionQuery => pass.end_occlusion_query()
-      _ => ()
+      other =>
+        raise @gpu.GpuError::GpuError(
+          "\{@gpu.command_label(other)} is not a render pass command",
+        )
     }
   } catch {
     err => raise @gpu.GpuError::GpuError("\{err}")
@@ -343,7 +391,10 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn end_render_pass(
       }
       rec.render = None
     }
-    None => ()
+    None =>
+      raise @gpu.GpuError::GpuError(
+        "no render pass is open on encoder \{encoder}",
+      )
   }
 }
 
@@ -354,10 +405,38 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn begin_compute_pass(
   desc,
 ) {
   let rec = self.lookup_encoder(encoder)
-  let pass = rec.encoder.begin_compute_pass(label?=desc.label) catch {
-    e => raise js_err(e)
+  let pass_desc = js_new_obj()
+  match desc.label {
+    Some(l) => js_set_str(pass_desc, "label", l)
+    None => ()
   }
-  rec.compute = Some(pass)
+  match desc.timestamp_writes {
+    Some(tw) =>
+      match self.query_sets.get(tw.query_set) {
+        Some(qs) => {
+          let tw_obj = js_new_obj()
+          js_set(tw_obj, "querySet", qs.as_any())
+          match tw.beginning_of_pass_write_index {
+            Some(i) => js_set_u32(tw_obj, "beginningOfPassWriteIndex", i)
+            None => ()
+          }
+          match tw.end_of_pass_write_index {
+            Some(i) => js_set_u32(tw_obj, "endOfPassWriteIndex", i)
+            None => ()
+          }
+          js_set(pass_desc, "timestampWrites", tw_obj)
+        }
+        None =>
+          raise @gpu.GpuError::GpuError("unknown query set \{tw.query_set}")
+      }
+    None => ()
+  }
+  let raw_pass = rec.encoder
+    .as_any()
+    .call_method("beginComputePass", [pass_desc]) catch {
+      e => raise js_err(e)
+    }
+  rec.compute = Some(@JsRuntime.identity(raw_pass))
 }
 
 ///|
@@ -383,12 +462,13 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn compute_command(
       SetBindGroup(index~, group~, dynamic_offsets~) =>
         match self.bind_groups.get(group) {
           Some(g) => {
-            let offs = dynamic_offsets.map(fn(o) { o.reinterpret_as_int() })
-            pass.set_bind_group(
-              index.reinterpret_as_int(),
-              g,
-              dynamic_offsets=offs,
-            )
+            let offs = js_new_arr()
+            for o in dynamic_offsets {
+              js_arr_push(offs, js_u32(o))
+            }
+            let _ = pass
+              .as_any()
+              .call_method("setBindGroup", [js_u32(index), g.as_any(), offs])
           }
           None => raise @gpu.GpuError::GpuError("unknown bind group \{group}")
         }
@@ -405,7 +485,10 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn compute_command(
       PushDebugGroup(label) => pass.push_debug_group(label)
       PopDebugGroup => pass.pop_debug_group()
       InsertDebugMarker(label) => pass.insert_debug_marker(label)
-      _ => ()
+      other =>
+        raise @gpu.GpuError::GpuError(
+          "\{@gpu.command_label(other)} is not a compute pass command",
+        )
     }
   } catch {
     err => raise @gpu.GpuError::GpuError("\{err}")
@@ -425,7 +508,10 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn end_compute_pass(
       }
       rec.compute = None
     }
-    None => ()
+    None =>
+      raise @gpu.GpuError::GpuError(
+        "no compute pass is open on encoder \{encoder}",
+      )
   }
 }
 
@@ -476,7 +562,10 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn encoder_debug_marker(
       rec.encoder.insert_debug_marker(label) catch {
         e => raise js_err(e)
       }
-    _ => ()
+    other =>
+      raise @gpu.GpuError::GpuError(
+        "\{@gpu.command_label(other)} is not a debug marker",
+      )
   }
 }
 

@@ -5,6 +5,7 @@
 priv struct WebRegionSlot {
   texture : @WebGPU.GPUTexture?
   context : @WebGPU.GPUCanvasContext?
+  format : @gpu.TextureFormat
 }
 
 ///|
@@ -37,7 +38,9 @@ pub struct WebGpuExecutor {
   gpu_state : @gpu.GpuState
   buffers : Map[UInt32, @WebGPU.GPUBuffer]
   textures : Map[UInt32, @WebGPU.GPUTexture]
+  texture_formats : Map[UInt32, @gpu.TextureFormat]
   views : Map[UInt32, @WebGPU.GPUTextureView]
+  view_formats : Map[UInt32, @gpu.TextureFormat]
   samplers : Map[UInt32, @WebGPU.GPUSampler]
   shaders : Map[UInt32, @WebGPU.GPUShaderModule]
   bind_group_layouts : Map[UInt32, @WebGPU.GPUBindGroupLayout]
@@ -57,6 +60,40 @@ pub struct WebGpuExecutor {
   mut completed : UInt64
   mut uncaptured_sub : @JsRuntime.Subscription?
 }
+
+///|
+extern "js" fn js_limit_u32(
+  lim : @JsRuntime.Any,
+  key : String,
+  fallback : UInt32,
+) -> UInt32 =
+  #| (lim, k, fb) => (lim && typeof lim[k] === 'number') ? (lim[k] >>> 0) : (fb >>> 0)
+
+///|
+extern "js" fn js_is_nullish(v : @JsRuntime.Any) -> Bool =
+  #| (v) => v == null
+
+///|
+extern "js" fn js_device_features(
+  device : @JsRuntime.Any,
+) -> FixedArray[String] =
+  #| (d) => {
+  #|   const s = d && d.features;
+  #|   if (!s || typeof s[Symbol.iterator] !== 'function') return [];
+  #|   const out = [];
+  #|   for (const item of s) out.push(String(item));
+  #|   return out;
+  #| }
+
+///|
+extern "js" fn js_wgsl_language_features() -> FixedArray[String] =
+  #| () => {
+  #|   const s = typeof navigator !== 'undefined' && navigator && navigator.gpu && navigator.gpu.wgslLanguageFeatures;
+  #|   if (!s || typeof s[Symbol.iterator] !== 'function') return [];
+  #|   const out = [];
+  #|   for (const item of s) out.push(String(item));
+  #|   return out;
+  #| }
 
 ///|
 fn extract_device_facts(device : @WebGPU.GPUDevice) -> @gpu.DeviceFacts {
@@ -121,13 +158,41 @@ fn extract_device_facts(device : @WebGPU.GPUDevice) -> @gpu.DeviceFacts {
     .max_inter_stage_shader_variables()
     .reinterpret_as_uint(),
     max_color_attachments: lim.max_color_attachments().reinterpret_as_uint(),
-    max_color_attachment_bytes_per_sample: @gpu.GpuLimits::default().max_color_attachment_bytes_per_sample,
-    max_compute_workgroup_storage_size: @gpu.GpuLimits::default().max_compute_workgroup_storage_size,
-    max_compute_invocations_per_workgroup: @gpu.GpuLimits::default().max_compute_invocations_per_workgroup,
-    max_compute_workgroup_size_x: @gpu.GpuLimits::default().max_compute_workgroup_size_x,
-    max_compute_workgroup_size_y: @gpu.GpuLimits::default().max_compute_workgroup_size_y,
-    max_compute_workgroup_size_z: @gpu.GpuLimits::default().max_compute_workgroup_size_z,
-    max_compute_workgroups_per_dimension: @gpu.GpuLimits::default().max_compute_workgroups_per_dimension,
+    max_color_attachment_bytes_per_sample: js_limit_u32(
+      lim.as_any(),
+      "maxColorAttachmentBytesPerSample",
+      @gpu.GpuLimits::default().max_color_attachment_bytes_per_sample,
+    ),
+    max_compute_workgroup_storage_size: js_limit_u32(
+      lim.as_any(),
+      "maxComputeWorkgroupStorageSize",
+      @gpu.GpuLimits::default().max_compute_workgroup_storage_size,
+    ),
+    max_compute_invocations_per_workgroup: js_limit_u32(
+      lim.as_any(),
+      "maxComputeInvocationsPerWorkgroup",
+      @gpu.GpuLimits::default().max_compute_invocations_per_workgroup,
+    ),
+    max_compute_workgroup_size_x: js_limit_u32(
+      lim.as_any(),
+      "maxComputeWorkgroupSizeX",
+      @gpu.GpuLimits::default().max_compute_workgroup_size_x,
+    ),
+    max_compute_workgroup_size_y: js_limit_u32(
+      lim.as_any(),
+      "maxComputeWorkgroupSizeY",
+      @gpu.GpuLimits::default().max_compute_workgroup_size_y,
+    ),
+    max_compute_workgroup_size_z: js_limit_u32(
+      lim.as_any(),
+      "maxComputeWorkgroupSizeZ",
+      @gpu.GpuLimits::default().max_compute_workgroup_size_z,
+    ),
+    max_compute_workgroups_per_dimension: js_limit_u32(
+      lim.as_any(),
+      "maxComputeWorkgroupsPerDimension",
+      @gpu.GpuLimits::default().max_compute_workgroups_per_dimension,
+    ),
   }
   let ai = device.adapter_info()
   let adapter_info : @gpu.AdapterInfo = {
@@ -138,14 +203,15 @@ fn extract_device_facts(device : @WebGPU.GPUDevice) -> @gpu.DeviceFacts {
     subgroup_min_size: ai.subgroup_min_size().reinterpret_as_uint(),
     subgroup_max_size: ai.subgroup_max_size().reinterpret_as_uint(),
   }
+  let features = Array::from_fixed_array(js_device_features(device.as_any()))
   {
     backend: "webgpu",
-    features: [],
+    features,
     limits,
-    adapter_features: [],
+    adapter_features: features.copy(),
     adapter_limits: limits,
     adapter_info,
-    wgsl_language_features: [],
+    wgsl_language_features: Array::from_fixed_array(js_wgsl_language_features()),
   }
 }
 
@@ -159,7 +225,9 @@ pub fn WebGpuExecutor::new(device : @WebGPU.GPUDevice) -> WebGpuExecutor {
     gpu_state: @gpu.GpuState::new(),
     buffers: Map([]),
     textures: Map([]),
+    texture_formats: Map([]),
     views: Map([]),
+    view_formats: Map([]),
     samplers: Map([]),
     shaders: Map([]),
     bind_group_layouts: Map([]),
@@ -181,11 +249,13 @@ pub fn WebGpuExecutor::new(device : @WebGPU.GPUDevice) -> WebGpuExecutor {
   }
   let sub = device.on_uncaptured_error(fn(err_opt) {
     match err_opt {
-      Some(err) =>
+      Some(err) => {
+        let raw = err.as_any()
         exec.uncaptured.push({
-          kind: @gpu.GpuErrorKind::Validation,
+          kind: gpu_error_kind_from_js(raw),
           message: err.message(),
         })
+      }
       None => ()
     }
   })
@@ -373,6 +443,12 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn begin_error_scope(self) {
   self.device.push_error_scope(@WebGPU.GPUErrorFilter::Validation) catch {
     _ => ()
   }
+  self.device.push_error_scope(@WebGPU.GPUErrorFilter::OutOfMemory) catch {
+    _ => ()
+  }
+  self.device.push_error_scope(@WebGPU.GPUErrorFilter::Internal) catch {
+    _ => ()
+  }
   self.error_scope_depth += 1
 }
 
@@ -380,28 +456,25 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn begin_error_scope(self) {
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn end_error_scope(self) {
   if self.error_scope_depth > 0 {
     self.error_scope_depth -= 1
-    try {
-      let promise = self.device.as_any().call_method("popErrorScope", [])
-      js_promise_then(
-        promise,
-        fn(res) {
-          let err_opt : @WebGPU.GPUError? = @JsRuntime.identity_option(res)
-          match err_opt {
-            Some(err) => {
+    for _ in 0..<3 {
+      try {
+        let promise = self.device.as_any().call_method("popErrorScope", [])
+        js_promise_then(
+          promise,
+          fn(res) {
+            if !js_is_nullish(res) {
               let report : @gpu.GpuErrorReport = {
-                kind: @gpu.GpuErrorKind::Validation,
-                message: err.message(),
+                kind: gpu_error_kind_from_js(res),
+                message: js_gpu_error_message(res),
               }
               self.pending_scope_errors.push(report)
-              self.uncaptured.push(report)
             }
-            None => ()
-          }
-        },
-        fn(_) { () },
-      )
-    } catch {
-      _ => ()
+          },
+          fn(_) { () },
+        )
+      } catch {
+        _ => ()
+      }
     }
   }
   let drained = self.pending_scope_errors.copy()
@@ -440,19 +513,30 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_allocate(
   let mut tex_opt : @WebGPU.GPUTexture? = None
   match ctx_opt {
     Some(ctx) => {
-      let cfg = @WebGPU.GPUCanvasConfiguration::new(
-        device=self.device,
-        format=fmt,
-        usage=desc.usage.reinterpret_as_int(),
-        alpha_mode=if desc.alpha_opaque {
-          @WebGPU.GPUCanvasAlphaMode::Opaque
+      let cfg = js_new_obj()
+      js_set(cfg, "device", self.device.as_any())
+      js_set_str(cfg, "format", desc.format.name())
+      js_set_u32(cfg, "usage", desc.usage)
+      js_set_str(
+        cfg,
+        "alphaMode",
+        if desc.alpha_opaque {
+          "opaque"
         } else {
-          @WebGPU.GPUCanvasAlphaMode::Premultiplied
+          "premultiplied"
         },
       )
-      ctx.configure_typed(cfg) catch {
-        e => raise js_err(e)
+      if !desc.view_formats.is_empty() {
+        let vfs = js_new_arr()
+        for vf in desc.view_formats {
+          let _ = to_web_texture_format(vf)
+          js_arr_push(vfs, @JsRuntime.any(vf.name()))
+        }
+        js_set(cfg, "viewFormats", vfs)
       }
+      let _ = ctx.as_any().call_method("configure", [cfg]) catch {
+          e => raise js_err(e)
+        }
     }
     None => {
       let vfs : Array[@WebGPU.GPUTextureFormat] = []
@@ -471,7 +555,11 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_allocate(
       tex_opt = Some(t)
     }
   }
-  self.regions.set(region, { texture: tex_opt, context: ctx_opt, })
+  self.regions.set(region, {
+    texture: tex_opt,
+    context: ctx_opt,
+    format: desc.format,
+  })
 }
 
 ///|
@@ -483,6 +571,14 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_release(
     Some(slot) => {
       match slot.texture {
         Some(t) => t.destroy() catch { _ => () }
+        None => ()
+      }
+      match slot.context {
+        Some(ctx) => {
+          let _ = ctx.as_any().call_method("unconfigure", []) catch {
+              _ => @JsRuntime.undefined()
+            }
+        }
         None => ()
       }
       let _ = self.regions.remove(region)
@@ -502,8 +598,23 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_region_view(
     Some(s) => s
     None => raise @gpu.GpuError::GpuError("unknown region \{region}")
   }
+  let resolved_format = match desc {
+    Some({ format: Some(f), .. }) => f
+    _ => slot.format
+  }
   let v = match slot.context {
-    Some(ctx) => ctx.current_texture_view() catch { e => raise js_err(e) }
+    Some(ctx) =>
+      match desc {
+        Some(d) => {
+          let tex = ctx.get_current_texture() catch { e => raise js_err(e) }
+          let view_desc = to_web_view_desc_obj(d)
+          let raw = tex.as_any().call_method("createView", [view_desc]) catch {
+              e => raise js_err(e)
+            }
+          @JsRuntime.identity(raw)
+        }
+        None => ctx.current_texture_view() catch { e => raise js_err(e) }
+      }
     None => {
       let tex = match slot.texture {
         Some(t) => t
@@ -511,32 +622,18 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_region_view(
       }
       match desc {
         Some(d) => {
-          let fmt = match d.format {
-            Some(f) => Some(to_web_texture_format(f))
-            None => None
-          }
-          tex.create_view(
-            label?=d.label,
-            format?=fmt,
-            dimension?=d.dimension.map(to_web_view_dimension),
-            aspect=to_web_aspect(d.aspect),
-            base_mip_level=d.base_mip_level.reinterpret_as_int(),
-            mip_level_count?=d.mip_level_count.map(fn(c) {
-              c.reinterpret_as_int()
-            }),
-            base_array_layer=d.base_array_layer.reinterpret_as_int(),
-            array_layer_count?=d.array_layer_count.map(fn(c) {
-              c.reinterpret_as_int()
-            }),
-          ) catch {
-            e => raise js_err(e)
-          }
+          let view_desc = to_web_view_desc_obj(d)
+          let raw = tex.as_any().call_method("createView", [view_desc]) catch {
+              e => raise js_err(e)
+            }
+          @JsRuntime.identity(raw)
         }
         None => tex.create_view() catch { e => raise js_err(e) }
       }
     }
   }
   self.views.set(view, v)
+  self.view_formats.set(view, resolved_format)
 }
 
 ///|
