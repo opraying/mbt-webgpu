@@ -80,6 +80,21 @@ fn write_bytes_to_file_ffi(
 ) -> Int = "__moonbit_fs_unstable" "write_bytes_to_file_new"
 
 ///|
+fn io_write_char(fd : Int, ch : Int) = "__moonbit_io_unstable" "write_char"
+
+///|
+fn io_flush(fd : Int) = "__moonbit_io_unstable" "flush"
+
+///|
+fn eprintln(s : String) -> Unit {
+  for i = 0; i < s.length(); i = i + 1 {
+    io_write_char(2, s.code_unit_at(i).to_int())
+  }
+  io_write_char(2, 10)
+  io_flush(2)
+}
+
+///|
 fn string_to_extern(s : String) -> XExternString {
   let handle = begin_create_string()
   for i = 0; i < s.length(); i = i + 1 {
@@ -178,13 +193,22 @@ fn parent_dir(p : String) -> String {
 }
 
 ///|
+fn is_inside_mooncakes(p : String) -> Bool {
+  let norm = p.replace_all(old="\\", new="/")
+  norm.contains("/.mooncakes/") || norm.has_suffix("/.mooncakes")
+}
+
+///|
 fn find_root() -> String {
   let start = @env.current_dir().unwrap_or(".")
   let mut cur = start
   for _i = 0; _i < 16; _i = _i + 1 {
-    if path_exists(cur + "/moon.work") ||
-      path_exists(cur + "/vendor/wgpu-native") ||
-      path_exists(cur + "/moon.mod") {
+    if !is_inside_mooncakes(cur) &&
+      (
+        path_exists(cur + "/moon.work") ||
+        path_exists(cur + "/vendor/wgpu-native") ||
+        path_exists(cur + "/moon.mod")
+      ) {
       return cur
     }
     let next = parent_dir(cur)
@@ -209,15 +233,17 @@ fn resolve_vendor_root(root : String, resolved : String) -> String? {
   }
   candidates.push(root + "/vendor/wgpu-native/" + resolved)
   candidates.push(root + "/../../mbt-platforms/deps/wgpu-native/" + resolved)
-  match @env.get_env_var("HOME") {
-    Some(home) if home.trim().length() > 0 => {
-      let h = home.trim().to_owned()
-      candidates.push(h + "/.cache/mbt-webgpu/wgpu-native/" + resolved)
-      candidates.push(
-        h + "/.cache/holt/wgpu-native/holt-wgpu30-589e6ca-extras/" + resolved,
-      )
+  for env_key in ["HOME", "USERPROFILE"] {
+    match @env.get_env_var(env_key) {
+      Some(home) if home.trim().length() > 0 => {
+        let h = home.trim().to_owned()
+        candidates.push(h + "/.cache/mbt-webgpu/wgpu-native/" + resolved)
+        candidates.push(
+          h + "/.cache/holt/wgpu-native/holt-wgpu30-589e6ca-extras/" + resolved,
+        )
+      }
+      _ => ()
     }
-    _ => ()
   }
   for cand in candidates {
     if path_exists(cand + "/include") && path_exists(cand + "/lib") {
@@ -453,6 +479,11 @@ fn main {
   let vendor_root = match resolve_vendor_root(root, resolved) {
     Some(v) => v
     None => {
+      eprintln(
+        "[opraying/webgpu] note: wgpu-native kit for target '" +
+        resolved +
+        "' not found (checked WGPU_NATIVE_DIR, vendor/wgpu-native, ~/.cache/mbt-webgpu/wgpu-native); skipping native link flags.",
+      )
       emit_empty()
       return
     }
