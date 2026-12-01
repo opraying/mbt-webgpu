@@ -181,6 +181,9 @@ pub fn Buffer::read_mapped_range(
   offset : UInt64,
   size : UInt64,
 ) -> Bytes? {
+  if size > 0x7fff_ffffUL {
+    return None
+  }
   let data = Bytes::make(size.to_int(), b'\x00')
   let ret = Status::from_uint(hw_buffer_read_mapped_range(self, offset, data))
   if ret == Status::Success {

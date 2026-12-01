@@ -93,6 +93,11 @@ fn WgpuExecutor::create_region_texture(
   self : WgpuExecutor,
   slot : RegionSlot,
 ) -> @webgpu.Texture raise @gpu.GpuError {
+  let view_formats = slot.view_formats.copy()
+  let twin = unorm_twin(slot.format)
+  if twin != slot.format && !view_formats.contains(twin) {
+    view_formats.push(twin)
+  }
   created(
     self.device.create_texture(
       @webgpu.TextureDescriptor::new(
@@ -101,7 +106,7 @@ fn WgpuExecutor::create_region_texture(
         dimension=N2D,
         size=@webgpu.Extent3D::new(width=slot.width, height=slot.height),
         format=texture_format(slot.format),
-        view_formats=texture_formats(slot.view_formats),
+        view_formats=texture_formats(view_formats),
       ),
     ),
     "create_texture",
@@ -120,6 +125,10 @@ fn WgpuExecutor::configure_surface(
   height : UInt32,
   alpha_opaque : Bool,
 ) -> Unit {
+  if width == 0 || height == 0 {
+    surface.config = None
+    return
+  }
   let caps = surface.surface.get_capabilities(self.adapter)
   let alpha_modes = caps.map(fn(c) { c.alpha_modes }).unwrap_or([])
   let alpha_mode : @webgpu.CompositeAlphaMode = if alpha_opaque &&
@@ -152,6 +161,7 @@ fn WgpuExecutor::configure_surface(
   )
   surface.surface.configure(config)
   surface.config = Some(config)
+  surface.needs_reconfigure = false
   release_stand_in(surface)
   release_snapshot(surface)
 }
@@ -289,19 +299,65 @@ fn WgpuExecutor::acquire(
   if surface.skipping && surface.stand_in is Some(texture) {
     return texture
   }
+  if surface.needs_reconfigure && surface.config is Some(config) {
+    surface.needs_reconfigure = false
+    let (host_w, host_h) = self.host_size(surface.node_id)
+    let next_w = if host_w > 0 && host_h > 0 { host_w } else { config.width }
+    let next_h = if host_w > 0 && host_h > 0 { host_h } else { config.height }
+    if next_w > 0 && next_h > 0 {
+      let next_config = @webgpu.SurfaceConfiguration::new(
+        device=self.device,
+        format=config.format,
+        usage=config.usage,
+        width=next_w,
+        height=next_h,
+        view_formats=config.view_formats,
+        alpha_mode=config.alpha_mode,
+        present_mode=config.present_mode,
+      )
+      surface.surface.configure(next_config)
+      surface.config = Some(next_config)
+      release_stand_in(surface)
+      release_snapshot(surface)
+    }
+  }
   let mut acquired = surface.surface.get_current_texture()
-  if acquired.status is (Outdated | Lost | Timeout) &&
-    surface.config is Some(config) {
+  if acquired.status is (Outdated | Lost) && surface.config is Some(config) {
     if acquired.texture is Some(texture) {
       texture.release()
     }
-    surface.surface.configure(config)
+    let (host_w, host_h) = self.host_size(surface.node_id)
+    let next_w = if host_w > 0 && host_h > 0 { host_w } else { config.width }
+    let next_h = if host_w > 0 && host_h > 0 { host_h } else { config.height }
+    if next_w > 0 && next_h > 0 {
+      let next_config = @webgpu.SurfaceConfiguration::new(
+        device=self.device,
+        format=config.format,
+        usage=config.usage,
+        width=next_w,
+        height=next_h,
+        view_formats=config.view_formats,
+        alpha_mode=config.alpha_mode,
+        present_mode=config.present_mode,
+      )
+      surface.surface.configure(next_config)
+      surface.config = Some(next_config)
+      surface.needs_reconfigure = false
+      release_stand_in(surface)
+      release_snapshot(surface)
+    }
     acquired = surface.surface.get_current_texture()
   }
   match (acquired.status, acquired.texture) {
-    (SuccessOptimal | SuccessSuboptimal, Some(texture)) => {
+    (SuccessOptimal, Some(texture)) => {
       surface.current = Some(texture)
       surface.occluded = false
+      texture
+    }
+    (SuccessSuboptimal, Some(texture)) => {
+      surface.current = Some(texture)
+      surface.occluded = false
+      surface.needs_reconfigure = true
       texture
     }
     (status, texture) if (
@@ -414,6 +470,7 @@ fn WgpuExecutor::allocate_region(
         if self.create_surface(source) is Some(surface) {
           slot.surface = Some({
             surface,
+            node_id,
             direct: false,
             usages: 0,
             config: None,
@@ -422,6 +479,7 @@ fn WgpuExecutor::allocate_region(
             snapshot: None,
             skipping: false,
             occluded: false,
+            needs_reconfigure: false,
           })
         }
       None => ()
@@ -545,6 +603,7 @@ fn WgpuExecutor::blit_pipeline(
     ),
     "create_shader_module",
   )
+  defer module_.release()
   let layout = created(
     self.device.create_bind_group_layout(
       @webgpu.BindGroupLayoutDescriptor::new(entries=[
@@ -560,12 +619,15 @@ fn WgpuExecutor::blit_pipeline(
     ),
     "create_bind_group_layout",
   )
+  let mut layout_stored = false
+  defer (if !layout_stored { layout.release() })
   let pipeline_layout = created(
     self.device.create_pipeline_layout(
       @webgpu.PipelineLayoutDescriptor::new(bind_group_layouts=[layout]),
     ),
     "create_pipeline_layout",
   )
+  defer pipeline_layout.release()
   let pipeline = created(
     self.device.create_render_pipeline(
       @webgpu.RenderPipelineDescriptor::new(
@@ -582,9 +644,8 @@ fn WgpuExecutor::blit_pipeline(
     ),
     "create_render_pipeline",
   )
-  pipeline_layout.release()
-  module_.release()
   self.blits[key] = (pipeline, layout)
+  layout_stored = true
   (pipeline, layout)
 }
 
@@ -598,10 +659,13 @@ fn WgpuExecutor::present_staged(
   texture : @webgpu.Texture,
 ) -> Unit raise @gpu.GpuError {
   let (host_w, host_h) = self.host_size(node)
-  let (width, height) = if host_w == 0 {
+  let (width, height) = if host_w == 0 || host_h == 0 {
     (slot.width, slot.height)
   } else {
     (host_w, host_h)
+  }
+  if width == 0 || height == 0 {
+    return
   }
   let format = match surface.config {
     Some(config) if config.width == width && config.height == height =>
@@ -636,6 +700,10 @@ fn WgpuExecutor::present_staged(
     surface.skipping = false
     return
   }
+  defer {
+    target.release()
+    surface.current = None
+  }
   let (pipeline, layout) = self.blit_pipeline(format, slot.alpha_opaque)
   let source = created(
     texture.create_view(
@@ -645,7 +713,9 @@ fn WgpuExecutor::present_staged(
     ),
     "Texture::create_view",
   )
+  defer source.release()
   let target_view = created(target.create_view(), "Texture::create_view")
+  defer target_view.release()
   let group = created(
     self.device.create_bind_group(
       @webgpu.BindGroupDescriptor::new(layout~, entries=[
@@ -654,10 +724,13 @@ fn WgpuExecutor::present_staged(
     ),
     "create_bind_group",
   )
+  defer group.release()
   let encoder = created(
     self.device.create_command_encoder(),
     "create_command_encoder",
   )
+  let mut encoder_submitted = false
+  defer (if !encoder_submitted { encoder.release() })
   let pass = created(
     encoder.begin_render_pass(
       @webgpu.RenderPassDescriptor::new(color_attachments=[
@@ -676,13 +749,9 @@ fn WgpuExecutor::present_staged(
   pass.draw(3, 1, 0, 0)
   pass.end()
   pass.release()
+  encoder_submitted = true
   self.submit_encoder(encoder)
-  group.release()
-  source.release()
-  target_view.release()
   let _ = surface.surface.present()
-  target.release()
-  surface.current = None
 }
 
 ///|
@@ -708,6 +777,7 @@ fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
               if self.create_surface(source) is Some(surface) {
                 slot.surface = Some({
                   surface,
+                  node_id,
                   direct: false,
                   usages: 0,
                   config: None,
@@ -716,6 +786,7 @@ fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
                   snapshot: None,
                   skipping: false,
                   occluded: false,
+                  needs_reconfigure: false,
                 })
               }
             None => ()

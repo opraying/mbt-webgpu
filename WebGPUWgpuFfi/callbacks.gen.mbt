@@ -144,12 +144,31 @@ let cb_uncaptured_error : Map[UInt64, (Device?, ErrorType, String) -> Unit] = Ma
 )
 
 ///|
+let cb_last_uncaptured_token : Ref[UInt64] = { val: 0UL }
+
+///|
 fn cb_register_uncaptured_error(
   f : (Device?, ErrorType, String) -> Unit,
 ) -> UInt64 {
   let t = cb_token()
   cb_uncaptured_error.set(t, f)
+  cb_last_uncaptured_token.val = t
   t
+}
+
+///|
+/// Return the token of the most recently registered uncaptured-error callback.
+pub fn cb_last_uncaptured_error_token() -> UInt64 {
+  cb_last_uncaptured_token.val
+}
+
+///|
+/// Remove a previously registered uncaptured-error callback by token so
+/// released devices do not retain their closures in the global table.
+pub fn cb_unregister_uncaptured_error(token : UInt64) -> Unit {
+  if token != 0UL {
+    cb_uncaptured_error.remove(token)
+  }
 }
 
 ///|

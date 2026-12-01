@@ -11,6 +11,7 @@ priv enum ViewSlot {
 /// The platform surface a region presents to.
 priv struct RegionSurface {
   surface : @webgpu.Surface
+  node_id : Int32
   /// The guest draws straight into the acquired texture. Otherwise the
   /// region renders offscreen and `end_frame` copies it in (a format the
   /// surface lacks, or a texture size other than the view's).
@@ -30,6 +31,8 @@ priv struct RegionSurface {
   mut skipping : Bool
   /// The last acquire handed out `stand_in`.
   mut occluded : Bool
+  /// Suboptimal acquire requests a reconfigure on the next frame.
+  mut needs_reconfigure : Bool
 }
 
 ///|
@@ -62,7 +65,6 @@ priv struct MapSlot {
 ///|
 /// The encoder being replayed between `begin_encoder` and `finish_encoder`.
 priv struct Recording {
-  handle : UInt32
   encoder : @webgpu.CommandEncoder
   mut render : @webgpu.RenderPassEncoder?
   mut compute : @webgpu.ComputePassEncoder?
@@ -102,6 +104,7 @@ struct WgpuExecutor {
   pipeline_layouts : Map[UInt32, @webgpu.PipelineLayout]
   bind_groups : Map[UInt32, @webgpu.BindGroup]
   surface_groups : Map[UInt32, SurfaceGroup]
+  storage_group_regions : Map[UInt32, Array[UInt32]]
   render_pipelines : Map[UInt32, @webgpu.RenderPipeline]
   compute_pipelines : Map[UInt32, @webgpu.ComputePipeline]
   query_sets : Map[UInt32, @webgpu.QuerySet]
@@ -110,11 +113,12 @@ struct WgpuExecutor {
   maps : Map[UInt32, MapSlot]
   /// Copy pipelines into a surface, by `"<format>/<opaque>"`.
   blits : Map[String, (@webgpu.RenderPipeline, @webgpu.BindGroupLayout)]
-  mut recording : Recording?
+  recordings : Map[UInt32, Recording]
   /// Counts `end_frame`s; stamps surface bind groups.
   mut frame : UInt64
   /// Filled by the device's uncaptured-error callback.
   uncaptured : Array[@gpu.GpuErrorReport]
+  uncaptured_error_token : UInt64
   completed : Ref[UInt64]
   mut released : Bool
 }
@@ -152,7 +156,7 @@ pub fn WgpuExecutor::new(
       uncaptured.push({ kind, message, })
     }
   }
-  let device = match
+  let (device, uncaptured_error_token) = match
     adapter.request_device_sync(
       instance,
       descriptor=@webgpu.DeviceDescriptor::new(
@@ -162,8 +166,11 @@ pub fn WgpuExecutor::new(
         uncaptured_error_callback_info=Some(on_error),
       ),
     ) {
-    Ok(device) => device
-    Err(_) =>
+    Ok(device) => (device, @webgpu.cb_last_uncaptured_error_token())
+    Err(_) => {
+      @webgpu.cb_unregister_uncaptured_error(
+        @webgpu.cb_last_uncaptured_error_token(),
+      )
       match
         adapter.request_device_sync(
           instance,
@@ -172,15 +179,20 @@ pub fn WgpuExecutor::new(
             uncaptured_error_callback_info=Some(on_error),
           ),
         ) {
-        Ok(device) => device
+        Ok(device) => (device, @webgpu.cb_last_uncaptured_error_token())
         Err(message) => {
+          @webgpu.cb_unregister_uncaptured_error(
+            @webgpu.cb_last_uncaptured_error_token(),
+          )
           adapter.release()
           instance.release()
           gpu_fail("wgpu: no device: \{message}")
         }
       }
+    }
   }
   guard device.get_queue() is Some(queue) else {
+    @webgpu.cb_unregister_uncaptured_error(uncaptured_error_token)
     device.release()
     adapter.release()
     instance.release()
@@ -240,6 +252,7 @@ pub fn WgpuExecutor::new(
     pipeline_layouts: {},
     bind_groups: {},
     surface_groups: {},
+    storage_group_regions: {},
     render_pipelines: {},
     compute_pipelines: {},
     query_sets: {},
@@ -247,9 +260,10 @@ pub fn WgpuExecutor::new(
     regions: {},
     maps: {},
     blits: {},
-    recording: None,
+    recordings: {},
     frame: 0,
     uncaptured,
+    uncaptured_error_token,
     completed: { val: 0, },
     released: false,
   }
@@ -301,10 +315,10 @@ fn WgpuExecutor::submit_encoder(
   self : WgpuExecutor,
   encoder : @webgpu.CommandEncoder,
 ) -> Unit raise @gpu.GpuError {
+  defer encoder.release()
   let buffer = created(encoder.finish(), "CommandEncoder::finish")
-  encoder.release()
+  defer buffer.release()
   self.queue.submit([buffer])
-  buffer.release()
 }
 
 ///|
@@ -486,10 +500,15 @@ fn WgpuExecutor::build_bind_group(
           offset~,
           size=size.unwrap_or(@webgpu.whole_size),
         )
-      TextureView(view) | StorageTextureView(view) =>
+      TextureView(view) =>
         @webgpu.BindGroupEntry::new(
           binding=entry.binding,
           texture_view=Some(self.resolve_view(view, false)),
+        )
+      StorageTextureView(view) =>
+        @webgpu.BindGroupEntry::new(
+          binding=entry.binding,
+          texture_view=Some(self.resolve_view(view, true)),
         )
       Sampler(sampler) =>
         @webgpu.BindGroupEntry::new(
@@ -518,6 +537,13 @@ fn WgpuExecutor::bind_group(
   self : WgpuExecutor,
   handle : UInt32,
 ) -> @webgpu.BindGroup raise @gpu.GpuError {
+  if self.storage_group_regions.get(handle) is Some(regions) {
+    for region in regions {
+      if self.regions.get(region) is Some(slot) {
+        slot.dirty = true
+      }
+    }
+  }
   let native = lookup(self.bind_groups, handle, "bind group")
   match self.surface_groups.get(handle) {
     Some(group) if group.frame != self.frame => {

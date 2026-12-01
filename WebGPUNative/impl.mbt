@@ -135,6 +135,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_region_pixel(
   y,
 ) {
   let slot = lookup(self.regions, region, "region")
+  if x >= slot.width || y >= slot.height {
+    gpu_fail(
+      "read_region_pixel: (\{x}, \{y}) out of bounds for \{slot.width}x\{slot.height}",
+    )
+  }
   let texture = region_pixels(slot, region)
   let bpp = bytes_per_texel(slot.format)
   let row = self.read_rows(texture, y, slot.width, 1, bpp)
@@ -218,10 +223,17 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_bind_group(
   handle,
   desc,
 ) {
+  let storage_regions : Array[UInt32] = []
   for entry in desc.entries {
     let (view, usage) = match entry.resource {
       TextureView(view) => (view, 0x04UL)
-      StorageTextureView(view) => (view, 0x08UL)
+      StorageTextureView(view) => {
+        if self.view_regions.get(view) is Some(region) &&
+          !storage_regions.contains(region) {
+          storage_regions.push(region)
+        }
+        (view, 0x08UL)
+      }
       _ => continue
     }
     if self.views.get(view) is Some(SurfaceFrame(region~, ..)) &&
@@ -231,6 +243,9 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_bind_group(
     }
   }
   self.bind_groups[handle] = self.build_bind_group(desc)
+  if !storage_regions.is_empty() {
+    self.storage_group_regions[handle] = storage_regions
+  }
   let on_surface = desc.entries.any(fn(entry) {
     match entry.resource {
       TextureView(view) | StorageTextureView(view) =>
@@ -260,13 +275,16 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_render_pipeline(
         ),
       )
   }
+  let layout = if desc.layout == 0 {
+    None
+  } else {
+    Some(lookup(self.pipeline_layouts, desc.layout, "pipeline layout"))
+  }
   self.render_pipelines[handle] = created(
     self.device.create_render_pipeline(
       @webgpu.RenderPipelineDescriptor::new(
         label=label_of(desc.label),
-        layout=Some(
-          lookup(self.pipeline_layouts, desc.layout, "pipeline layout"),
-        ),
+        layout~,
         vertex=@webgpu.VertexState::new(
           module_=lookup(self.shaders, desc.vertex_module, "shader module"),
           entry_point=Some(desc.vertex_entry_point),
@@ -292,13 +310,16 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_compute_pipeline(
   handle,
   desc,
 ) {
+  let layout = if desc.layout == 0 {
+    None
+  } else {
+    Some(lookup(self.pipeline_layouts, desc.layout, "pipeline layout"))
+  }
   self.compute_pipelines[handle] = created(
     self.device.create_compute_pipeline(
       @webgpu.ComputePipelineDescriptor::new(
         label=label_of(desc.label),
-        layout=Some(
-          lookup(self.pipeline_layouts, desc.layout, "pipeline layout"),
-        ),
+        layout~,
         compute=@webgpu.ComputeState::new(
           module_=lookup(self.shaders, desc.shader, "shader module"),
           entry_point=Some(desc.entry_point),
@@ -376,6 +397,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
 ) {
   let source = lookup(self.buffers, buffer, "buffer")
   let staging = self.staging_buffer(size, "webgpu mapAsync")
+  let mut registered = false
+  defer (if !registered {
+    staging.destroy()
+    staging.release()
+  })
   let encoder = created(
     self.device.create_command_encoder(),
     "create_command_encoder",
@@ -384,6 +410,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
   self.submit_encoder(encoder)
   let slot : MapSlot = { staging, size, state: 0, bytes: None, }
   self.maps[id] = slot
+  registered = true
   let _ = staging.map_async(@webgpu.MapMode::read(), 0, size, fn(status, _) {
     slot.state = if status is Success { 1 } else { 2 }
   })
@@ -514,7 +541,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_texture(
   desc,
   data,
 ) {
-  let (texture, _) = lookup(self.textures, desc.texture, "texture")
+  let texture = self.copy_texture(desc.texture, true)
   let src_row = desc.bytes_per_row
   let dst_row = (src_row + 255) / 256 * 256
   let upload = if dst_row == src_row {
@@ -522,10 +549,17 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_texture(
   } else {
     let src = src_row.reinterpret_as_int()
     let dst = dst_row.reinterpret_as_int()
-    let out = Array::make(dst * desc.height.reinterpret_as_int(), b'\x00')
-    for row in 0..<desc.height.reinterpret_as_int() {
-      for i in 0..<src {
-        out[row * dst + i] = data[row * src + i]
+    let height = desc.height.reinterpret_as_int()
+    let out = Array::make(dst * height, b'\x00')
+    let data_len = data.length()
+    for row in 0..<height {
+      let row_start = row * src
+      if row_start < data_len {
+        let avail = data_len - row_start
+        let copy_len = if src < avail { src } else { avail }
+        for i in 0..<copy_len {
+          out[row * dst + i] = data[row_start + i]
+        }
       }
     }
     Bytes::from_array(out[:])
@@ -592,10 +626,13 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_query_set(
 }
 
 ///|
-/// Drop an encoder a failed replay left open.
-fn WgpuExecutor::abandon_recording(self : WgpuExecutor) -> Unit {
-  guard self.recording is Some(recording) else { return }
-  self.recording = None
+/// Drop a single open encoder recording (ending any unclosed passes).
+fn WgpuExecutor::abandon_recording(
+  self : WgpuExecutor,
+  encoder : UInt32,
+) -> Unit {
+  guard self.recordings.get(encoder) is Some(recording) else { return }
+  self.recordings.remove(encoder)
   if recording.render is Some(pass) {
     pass.end()
     pass.release()
@@ -608,13 +645,21 @@ fn WgpuExecutor::abandon_recording(self : WgpuExecutor) -> Unit {
 }
 
 ///|
+/// Drop all open encoder recordings during teardown.
+fn WgpuExecutor::abandon_all_recordings(self : WgpuExecutor) -> Unit {
+  for encoder in self.recordings.keys().collect() {
+    self.abandon_recording(encoder)
+  }
+}
+
+///|
 fn WgpuExecutor::recording(
   self : WgpuExecutor,
   encoder : UInt32,
 ) -> Recording raise @gpu.GpuError {
-  match self.recording {
-    Some(recording) if recording.handle == encoder => recording
-    _ => gpu_fail("encoder \{encoder} is not being replayed")
+  match self.recordings.get(encoder) {
+    Some(recording) => recording
+    None => gpu_fail("encoder \{encoder} is not being replayed")
   }
 }
 
@@ -624,19 +669,18 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_encoder(
   encoder,
   label,
 ) {
-  self.abandon_recording()
+  self.abandon_recording(encoder)
   let native = created(
     self.device.create_command_encoder(
       descriptor=@webgpu.CommandEncoderDescriptor::new(label=label_of(label)),
     ),
     "create_command_encoder",
   )
-  self.recording = Some({
-    handle: encoder,
+  self.recordings[encoder] = {
     encoder: native,
     render: None,
     compute: None,
-  })
+  }
 }
 
 ///|
@@ -1071,11 +1115,21 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn finish_encoder(
   command_buffer,
 ) {
   let recording = self.recording(encoder)
-  self.recording = None
+  self.recordings.remove(encoder)
+  defer recording.encoder.release()
+  if recording.render is Some(pass) {
+    recording.render = None
+    pass.end()
+    pass.release()
+  }
+  if recording.compute is Some(pass) {
+    recording.compute = None
+    pass.end()
+    pass.release()
+  }
   let native = recording.encoder.finish(
     descriptor=@webgpu.CommandBufferDescriptor::new(),
   )
-  recording.encoder.release()
   self.command_buffers[command_buffer] = created(
     native, "CommandEncoder::finish",
   )

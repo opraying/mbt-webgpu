@@ -111,7 +111,7 @@ pub fn WgpuExecutor::destroy(self : WgpuExecutor) -> Unit {
 ///|
 fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
   self.released = true
-  self.abandon_recording()
+  self.abandon_all_recordings()
   for region in self.regions.keys().collect() {
     self.release_region(region)
   }
@@ -151,6 +151,7 @@ fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
   }
   self.bind_groups.clear()
   self.surface_groups.clear()
+  self.storage_group_regions.clear()
   for _, layout in self.bind_group_layouts {
     layout.release()
   }
@@ -182,8 +183,11 @@ fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
   }
   self.blits.clear()
   let _ = self.device.poll(true)
+  let _ = @webgpu.drain_callbacks()
   self.queue.release()
   self.device.release()
+  let _ = @webgpu.drain_callbacks()
+  @webgpu.cb_unregister_uncaptured_error(self.uncaptured_error_token)
   self.adapter.release()
   self.instance.release()
 }
