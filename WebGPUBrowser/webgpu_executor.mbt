@@ -659,3 +659,8 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn read_region_pixel(
     "synchronous read_region_pixel unsupported on browser WebGPU",
   )
 }
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn present_frame(_self) {
+  ()
+}

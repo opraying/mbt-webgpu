@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- **Multi-Region Canvas Surface API (`WebGPU`)**:
+  - Added `GpuExecutor::present_frame(Self) -> Unit` to the backend executor trait, implemented across `FakeExecutor`, `WgpuExecutor`, and `WebGpuExecutor`.
+  - Added first-class W3C-aligned `GpuCanvasContext` (`GpuDevice::get_canvas_context`, `configure`, `get_current_texture_view`, `unconfigure`, `node_id`, `region_handle`, `width`, `height`, `format`) and `GpuContext::present_frame()`.
+- **Shared Runtime Context (`WebGPUNative`)**:
+  - Exposed `WgpuRuntime::executor()` and `WgpuRuntime::context()` so native MoonBit views and JS/TS guests can render to independent `GpuSurface` nodes sharing one GPU device.
+  - Made `WgpuExecutor::present_frame()` public.
+
 ## 0.2.0
 
 - **High-level W3C API (`WebGPU`)**:

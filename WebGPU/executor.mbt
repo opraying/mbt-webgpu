@@ -342,4 +342,6 @@ pub(open) trait GpuExecutor {
   /// the GPU finishes.
   fn queue_submit(Self, command_buffers : Array[UInt32], serial : UInt64) -> Unit
   fn completed_serial(Self) -> UInt64
+  /// Present all configured surface regions at the frame boundary.
+  fn present_frame(Self) -> Unit
 }

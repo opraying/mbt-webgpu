@@ -28,6 +28,7 @@ pub struct FakeExecutor {
   uncaptured : Array[GpuErrorReport]
   mut completed : UInt64
   mut last_submitted : UInt64
+  mut presented_frames : Int32
   compilation_messages : Map[UInt32, Array[CompilationMessage]]
 }
 
@@ -71,6 +72,7 @@ pub fn FakeExecutor::new(features~ : Array[String] = []) -> FakeExecutor {
     uncaptured: [],
     completed: 0,
     last_submitted: 0,
+    presented_frames: 0,
     compilation_messages: {},
   }
 }
@@ -557,6 +559,12 @@ pub impl GpuExecutor for FakeExecutor with fn queue_submit(
 ///|
 pub impl GpuExecutor for FakeExecutor with fn completed_serial(self) {
   self.completed
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn present_frame(self) {
+  self.log("present_frame")
+  self.presented_frames = self.presented_frames + 1
 }
 
 ///|

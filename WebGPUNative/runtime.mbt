@@ -21,6 +21,20 @@ pub fn[H : @gpu.GpuSurfaceHost] WgpuRuntime::new(host : H) -> WgpuRuntime raise 
 }
 
 ///|
+/// Return the underlying `WgpuExecutor` shared by this runtime.
+pub fn WgpuRuntime::executor(self : WgpuRuntime) -> WgpuExecutor {
+  self.executor
+}
+
+///|
+/// Create a high-level `@WebGPU.GpuContext` backed by this runtime's shared
+/// `WgpuExecutor`, allowing native MoonBit views and JS/TS guests to share one
+/// GPU device.
+pub fn WgpuRuntime::context(self : WgpuRuntime) -> @gpu.GpuContext {
+  @gpu.GpuContext::new(self.executor)
+}
+
+///|
 /// Device pixels per layout point. Existing node-bound regions are resized
 /// to that scale; offscreen regions keep their buckets.
 pub fn WgpuRuntime::set_density(self : WgpuRuntime, density : UInt32) -> Unit {

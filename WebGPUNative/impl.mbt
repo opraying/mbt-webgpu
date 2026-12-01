@@ -1160,3 +1160,8 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn queue_submit(
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn completed_serial(self) {
   self.completed.val
 }
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn present_frame(self) {
+  WgpuExecutor::present_frame(self)
+}

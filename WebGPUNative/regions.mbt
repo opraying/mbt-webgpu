@@ -758,7 +758,10 @@ fn WgpuExecutor::present_staged(
 /// The frame boundary after the guest work is submitted: present every
 /// acquired surface, copy dirty offscreen node regions to their surface or
 /// host, and drop the frame's surface views.
-fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
+pub fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
+  if self.released {
+    return
+  }
   let handles = self.regions.keys().collect()
   handles.sort()
   for region in handles {

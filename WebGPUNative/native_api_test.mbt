@@ -695,3 +695,143 @@ test "Metal: concurrent encoders, copy/clear buffer, layout=auto, error scope, a
   a.destroy()
   b.destroy()
 }
+
+///|
+priv struct MultiRegionReadbackHost {
+  sizes : Map[Int32, (Int32, Int32)]
+  frames : Map[Int32, (Int32, Int32, Bytes)]
+}
+
+///|
+impl @gpu.GpuSurfaceHost for MultiRegionReadbackHost with fn gpu_surface_source(
+  self,
+  id,
+) {
+  if self.sizes.contains(id) {
+    Some(@gpu.GpuSurfaceSource::Readback)
+  } else {
+    None
+  }
+}
+
+///|
+impl @gpu.GpuSurfaceHost for MultiRegionReadbackHost with fn gpu_surface_size(
+  self,
+  id,
+) {
+  self.sizes.get(id).unwrap_or((0, 0))
+}
+
+///|
+impl @gpu.GpuSurfaceHost for MultiRegionReadbackHost with fn present_readback(
+  self,
+  id,
+  width,
+  height,
+  rgba,
+) {
+  self.frames[id] = (width, height, rgba)
+}
+
+///|
+test "Metal: multi-region GpuCanvasContext on shared WgpuRuntime with Readback host" {
+  let host : MultiRegionReadbackHost = {
+    sizes: { 1: (4, 4), 2: (4, 4) },
+    frames: {},
+  }
+  let runtime = @WebGPUNative.WgpuRuntime::new(host)
+  defer runtime.destroy()
+
+  let _ = runtime.executor()
+  let ctx = runtime.context()
+  let dev = ctx.device()
+
+  let canvas1 = dev.get_canvas_context(1, width=4U, height=4U)
+  let canvas2 = dev.get_canvas_context(2, width=4U, height=4U)
+  assert_eq(canvas1.node_id(), 1)
+  assert_eq(canvas2.node_id(), 2)
+  assert_true(canvas1.region_handle() != canvas2.region_handle())
+  assert_true(canvas1.region_handle() >= @gpu.REGION_HANDLE_BASE)
+  assert_true(canvas2.region_handle() >= @gpu.REGION_HANDLE_BASE)
+
+  // Render RED to node 1 and BLUE to node 2 on the same shared GPU device.
+  let view1 = canvas1.get_current_texture_view()
+  let view2 = canvas2.get_current_texture_view()
+  let enc = dev.create_command_encoder(label="multi-region")
+  let pass1 = enc.begin_render_pass([
+    Some(
+      @gpu.color_attachment(view1, clear={ r: 1.0, g: 0.0, b: 0.0, a: 1.0, }),
+    ),
+  ])
+  pass1.end()
+  let pass2 = enc.begin_render_pass([
+    Some(
+      @gpu.color_attachment(view2, clear={ r: 0.0, g: 0.0, b: 1.0, a: 1.0, }),
+    ),
+  ])
+  pass2.end()
+  ignore(dev.submit([enc.finish()]))
+  ctx.present_frame()
+  view1.release()
+  view2.release()
+
+  guard host.frames.get(1) is Some((w1, h1, rgba1)) else {
+    fail("node 1 did not receive readback frame")
+  }
+  assert_eq((w1, h1, rgba1.length()), (4, 4, 64))
+  assert_eq(
+    (rgba1[0].to_int(), rgba1[1].to_int(), rgba1[2].to_int(), rgba1[3].to_int()),
+    (255, 0, 0, 255),
+  )
+
+  guard host.frames.get(2) is Some((w2, h2, rgba2)) else {
+    fail("node 2 did not receive readback frame")
+  }
+  assert_eq((w2, h2, rgba2.length()), (4, 4, 64))
+  assert_eq(
+    (rgba2[0].to_int(), rgba2[1].to_int(), rgba2[2].to_int(), rgba2[3].to_int()),
+    (0, 0, 255, 255),
+  )
+
+  // Resize node 1 via configure() and render GREEN.
+  host.sizes[1] = (8, 6)
+  canvas1.configure(width=8U, height=6U)
+  assert_eq(canvas1.width(), 8U)
+  assert_eq(canvas1.height(), 6U)
+
+  let view1_resized = canvas1.get_current_texture_view()
+  let enc2 = dev.create_command_encoder(label="resize-node-1")
+  let pass1_resized = enc2.begin_render_pass([
+    Some(
+      @gpu.color_attachment(view1_resized, clear={
+        r: 0.0,
+        g: 1.0,
+        b: 0.0,
+        a: 1.0,
+      }),
+    ),
+  ])
+  pass1_resized.end()
+  ignore(dev.submit([enc2.finish()]))
+  ctx.present_frame()
+  view1_resized.release()
+
+  guard host.frames.get(1) is Some((rw1, rh1, rrgba1)) else {
+    fail("node 1 did not receive resized readback frame")
+  }
+  assert_eq((rw1, rh1, rrgba1.length()), (8, 6, 8 * 6 * 4))
+  assert_eq(
+    (
+      rrgba1[0].to_int(),
+      rrgba1[1].to_int(),
+      rrgba1[2].to_int(),
+      rrgba1[3].to_int(),
+    ),
+    (0, 255, 0, 255),
+  )
+
+  // Unconfigure cleanup removes both regions from the runtime.
+  canvas1.unconfigure()
+  canvas2.unconfigure()
+  assert_eq(runtime.region_paths().length(), 0)
+}

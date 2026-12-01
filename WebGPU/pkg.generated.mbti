@@ -647,6 +647,7 @@ pub struct FakeExecutor {
   uncaptured : Array[GpuErrorReport]
   mut completed : UInt64
   mut last_submitted : UInt64
+  mut presented_frames : Int32
   compilation_messages : Map[UInt32, Array[CompilationMessage]]
 }
 pub fn FakeExecutor::fail_next_op(Self, GpuErrorReport) -> Unit
@@ -712,6 +713,27 @@ pub fn GpuBuffer::read(Self, offset? : UInt64, size? : UInt64) -> Bytes raise Gp
 pub fn GpuBuffer::read_async(Self, offset? : UInt64, size? : UInt64) -> GpuPendingRead raise GpuError
 pub fn GpuBuffer::write(Self, BytesView, offset? : UInt64) -> Unit raise GpuError
 
+pub struct GpuCanvasContext {
+  device : GpuDevice
+  node_id : Int32
+  region : UInt32
+  mut width : UInt32
+  mut height : UInt32
+  mut format : TextureFormat
+  mut usage : UInt32
+  mut view_formats : Array[TextureFormat]
+  mut generation : UInt32
+  mut configured : Bool
+}
+pub fn GpuCanvasContext::configure(Self, width~ : UInt32, height~ : UInt32, format? : TextureFormat, usage? : UInt32, view_formats? : ArrayView[TextureFormat]) -> Unit raise GpuError
+pub fn GpuCanvasContext::format(Self) -> TextureFormat
+pub fn GpuCanvasContext::get_current_texture_view(Self, desc? : TextureViewDescriptor) -> GpuTextureView raise GpuError
+pub fn GpuCanvasContext::height(Self) -> UInt32
+pub fn GpuCanvasContext::node_id(Self) -> Int32
+pub fn GpuCanvasContext::region_handle(Self) -> UInt32
+pub fn GpuCanvasContext::unconfigure(Self) -> Unit
+pub fn GpuCanvasContext::width(Self) -> UInt32
+
 pub struct GpuCommandBuffer {
   handle : UInt32
 }
@@ -757,11 +779,13 @@ pub fn GpuContext::device(Self) -> GpuDevice
 pub fn GpuContext::facts(Self) -> DeviceFacts
 pub fn GpuContext::new(&GpuExecutor) -> Self
 pub fn GpuContext::poll(Self) -> Unit
+pub fn GpuContext::present_frame(Self) -> Unit
 pub fn GpuContext::take_uncaptured_errors(Self) -> Array[GpuErrorReport]
 
 pub struct GpuDevice {
   executor : &GpuExecutor
   mut next_handle : UInt32
+  mut next_region : UInt32
   mut submit_serial : UInt64
 }
 pub fn GpuDevice::create_bind_group(Self, GpuBindGroupLayout, ArrayView[BindGroupEntry], label? : String) -> GpuBindGroup raise GpuError
@@ -776,6 +800,7 @@ pub fn GpuDevice::create_sampler(Self, address_mode_u? : AddressMode, address_mo
 pub fn GpuDevice::create_shader_module(Self, String, label? : String) -> GpuShaderModule raise GpuError
 pub fn GpuDevice::create_texture(Self, width~ : UInt32, height~ : UInt32, format~ : TextureFormat, usage~ : UInt32, depth_or_array_layers? : UInt32, dimension? : TextureDimension, mip_level_count? : UInt32, sample_count? : UInt32, view_formats? : ArrayView[TextureFormat], label? : String) -> GpuTexture raise GpuError
 pub fn GpuDevice::facts(Self) -> DeviceFacts
+pub fn GpuDevice::get_canvas_context(Self, Int32, width~ : UInt32, height~ : UInt32, format? : TextureFormat, usage? : UInt32, view_formats? : ArrayView[TextureFormat]) -> GpuCanvasContext raise GpuError
 pub fn GpuDevice::map_read_begin(Self, GpuBuffer, offset? : UInt64, size? : UInt64) -> GpuPendingRead raise GpuError
 pub fn GpuDevice::new(&GpuExecutor) -> Self
 pub fn GpuDevice::poll(Self) -> Unit
@@ -1604,6 +1629,7 @@ pub(open) trait GpuExecutor {
   fn finish_encoder(Self, UInt32, UInt32) -> Unit raise GpuError
   fn queue_submit(Self, Array[UInt32], UInt64) -> Unit
   fn completed_serial(Self) -> UInt64
+  fn present_frame(Self) -> Unit
 }
 
 pub(open) trait GpuSurfaceHost {

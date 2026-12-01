@@ -1,6 +1,6 @@
 ///|
 test "WebGPU version string" {
-  assert_eq(@WebGPU.version(), "0.2.0")
+  assert_eq(@WebGPU.version(), "0.3.0")
 }
 
 ///|
@@ -259,4 +259,65 @@ test "0.2.0 async readback, copies, queries, indirect, debug markers, and bounds
   tex.destroy()
   src.destroy()
   dst.destroy()
+}
+
+///|
+test "0.3.0 GpuCanvasContext lifecycle on FakeExecutor" {
+  let fake = @WebGPU.FakeExecutor::new()
+  let ctx = @WebGPU.GpuContext::new(fake)
+  let device = ctx.device()
+
+  let canvas = device.get_canvas_context(
+    42,
+    width=128U,
+    height=64U,
+    format=@WebGPU.TextureFormat::BGRA8Unorm,
+    view_formats=[@WebGPU.TextureFormat::BGRA8UnormSrgb],
+  )
+  assert_eq(canvas.node_id(), 42)
+  assert_true(canvas.region_handle() >= @WebGPU.REGION_HANDLE_BASE)
+  assert_eq(canvas.width(), 128U)
+  assert_eq(canvas.height(), 64U)
+  assert_eq(canvas.format(), @WebGPU.TextureFormat::BGRA8Unorm)
+  assert_eq(fake.regions.length(), 1)
+
+  let view = canvas.get_current_texture_view()
+  let enc = device.create_command_encoder(label="canvas-frame")
+  let pass = enc.begin_render_pass([
+    Some(
+      @WebGPU.color_attachment(view, clear={ r: 1.0, g: 0.0, b: 0.0, a: 1.0, }),
+    ),
+  ])
+  pass.end()
+  ignore(device.submit([enc.finish()]))
+  ctx.present_frame()
+  assert_eq(fake.presented_frames, 1)
+  assert_true(fake.calls.contains("present_frame"))
+  view.release()
+
+  // Reconfigure / resize preserves format when omitted.
+  canvas.configure(width=256U, height=128U)
+  assert_eq(canvas.width(), 256U)
+  assert_eq(canvas.height(), 128U)
+  assert_eq(canvas.format(), @WebGPU.TextureFormat::BGRA8Unorm)
+
+  // Zero-sized configure raises GpuError.
+  let bad_size = try {
+    canvas.configure(width=0U, height=64U)
+    false
+  } catch {
+    @WebGPU.GpuError(_) => true
+  }
+  assert_true(bad_size)
+
+  // Unconfigure releases region and rejects subsequent view acquisition.
+  canvas.unconfigure()
+  assert_eq(fake.regions.length(), 0)
+  let unconfigured_err = try {
+    let _ = canvas.get_current_texture_view()
+    false
+  } catch {
+    @WebGPU.GpuError(_) => true
+  }
+  assert_true(unconfigured_err)
 }

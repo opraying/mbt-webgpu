@@ -405,3 +405,63 @@ test "WebGpuExecutor mocked GPUDevice verifies P0/P1 invariants" {
 
   assert_eq(js_check_mock_assertions(js_get_prop(env, "log")), "ok")
 }
+
+///|
+extern "js" fn js_check_canvas_ctx_assertions(log : @JsRuntime.Any) -> String =
+  #| (log) => {
+  #|   if (log.canvasConfigures.length !== 2) return 'expected 2 configures, got ' + log.canvasConfigures.length;
+  #|   if (log.canvasConfigures[0].format !== 'bgra8unorm') return 'bad format: ' + log.canvasConfigures[0].format;
+  #|   if (log.canvasConfigures[0].viewFormats[0] !== 'bgra8unorm-srgb') return 'bad viewFormats';
+  #|   if (log.renderPasses.length !== 1) return 'expected 1 render pass, got ' + log.renderPasses.length;
+  #|   if (log.canvasUnconfigures !== 1) return 'expected 1 unconfigure, got ' + log.canvasUnconfigures;
+  #|   return 'ok';
+  #| }
+
+///|
+test "WebGpuExecutor GpuCanvasContext over mocked browser GPUDevice" {
+  let env = make_mock_webgpu_env()
+  let device : @WebGPU.GPUDevice = @JsRuntime.identity(
+    js_get_prop(env, "device"),
+  )
+  let canvas_ctx : @WebGPU.GPUCanvasContext = @JsRuntime.identity(
+    js_get_prop(env, "canvasCtx"),
+  )
+  let exec = WebGpuExecutor::new(device)
+  defer exec.dispose()
+  exec.register_surface_context(10, canvas_ctx)
+
+  let ctx = @gpu.GpuContext::new(exec)
+  let dev = ctx.device()
+  let canvas = dev.get_canvas_context(
+    10,
+    width=64U,
+    height=32U,
+    format=@gpu.TextureFormat::BGRA8Unorm,
+    view_formats=[@gpu.TextureFormat::BGRA8UnormSrgb],
+  )
+  assert_eq(canvas.node_id(), 10)
+  assert_eq(canvas.width(), 64U)
+  assert_eq(canvas.height(), 32U)
+  assert_eq(canvas.format(), @gpu.TextureFormat::BGRA8Unorm)
+  assert_eq(exec.configured_region_count(), 1)
+
+  let view = canvas.get_current_texture_view()
+  let enc = dev.create_command_encoder(label="browser-canvas")
+  let pass = enc.begin_render_pass([
+    Some(
+      @gpu.color_attachment(view, clear={ r: 0.25, g: 0.5, b: 0.75, a: 1.0, }),
+    ),
+  ])
+  pass.end()
+  ignore(dev.submit([enc.finish()]))
+  ctx.present_frame()
+  view.release()
+
+  canvas.configure(width=128U, height=64U)
+  assert_eq(canvas.width(), 128U)
+  assert_eq(canvas.height(), 64U)
+
+  canvas.unconfigure()
+  assert_eq(exec.configured_region_count(), 0)
+  assert_eq(js_check_canvas_ctx_assertions(js_get_prop(env, "log")), "ok")
+}

@@ -7,7 +7,7 @@
 ///|
 /// Returns the `opraying/webgpu` module version string.
 pub fn version() -> String {
-  "0.2.0"
+  "0.3.0"
 }
 
 ///|
@@ -121,17 +121,29 @@ pub fn GpuContext::take_uncaptured_errors(
 }
 
 ///|
+/// Present all configured canvas surface regions at the frame boundary.
+pub fn GpuContext::present_frame(self : GpuContext) -> Unit {
+  self.device.executor.present_frame()
+}
+
+///|
 /// High-level typed WebGPU device over `&GpuExecutor`.
 pub struct GpuDevice {
   executor : &GpuExecutor
   mut next_handle : UInt32
+  mut next_region : UInt32
   mut submit_serial : UInt64
 }
 
 ///|
 /// Create a `GpuDevice` wrapping `executor`.
 pub fn GpuDevice::new(executor : &GpuExecutor) -> GpuDevice {
-  { executor, next_handle: 1U, submit_serial: 0UL, }
+  {
+    executor,
+    next_handle: 1U,
+    next_region: REGION_HANDLE_BASE + 1_000_000U,
+    submit_serial: 0UL,
+  }
 }
 
 ///|
@@ -139,6 +151,13 @@ fn GpuDevice::alloc_handle(self : GpuDevice) -> UInt32 {
   let h = self.next_handle
   self.next_handle = h + 1U
   h
+}
+
+///|
+fn GpuDevice::alloc_region(self : GpuDevice) -> UInt32 {
+  let r = self.next_region
+  self.next_region = r + 1U
+  r
 }
 
 ///|
@@ -1373,4 +1392,164 @@ pub fn GpuComputePass::insert_debug_marker(
 /// End this compute pass.
 pub fn GpuComputePass::end(self : GpuComputePass) -> Unit raise GpuError {
   self.device.executor.end_compute_pass(self.encoder)
+}
+
+///|
+/// W3C-aligned canvas surface context bound to a UI node id and executor
+/// region handle.
+pub struct GpuCanvasContext {
+  device : GpuDevice
+  node_id : Int32
+  region : UInt32
+  mut width : UInt32
+  mut height : UInt32
+  mut format : TextureFormat
+  mut usage : UInt32
+  mut view_formats : Array[TextureFormat]
+  mut generation : UInt32
+  mut configured : Bool
+}
+
+///|
+/// Allocate and configure a `GpuCanvasContext` bound to UI node `node_id`.
+pub fn GpuDevice::get_canvas_context(
+  self : GpuDevice,
+  node_id : Int32,
+  width~ : UInt32,
+  height~ : UInt32,
+  format? : TextureFormat,
+  usage? : UInt32,
+  view_formats? : ArrayView[TextureFormat],
+) -> GpuCanvasContext raise GpuError {
+  let resolved_format = match format {
+    Some(f) => f
+    None =>
+      if self.facts().backend == "metal" {
+        TextureFormat::BGRA8Unorm
+      } else {
+        region_format
+      }
+  }
+  let default_usage = TEXTURE_USAGE_RENDER_ATTACHMENT |
+    TEXTURE_USAGE_COPY_SRC |
+    TEXTURE_USAGE_COPY_DST |
+    TEXTURE_USAGE_TEXTURE_BINDING
+  let resolved_usage = usage.unwrap_or(default_usage)
+  let resolved_view_formats = match view_formats {
+    Some(vfs) => vfs.to_owned()
+    None => []
+  }
+  let region = self.alloc_region()
+  let ctx : GpuCanvasContext = {
+    device: self,
+    node_id,
+    region,
+    width,
+    height,
+    format: resolved_format,
+    usage: resolved_usage,
+    view_formats: resolved_view_formats,
+    generation: 0U,
+    configured: false,
+  }
+  ctx.configure(
+    width~,
+    height~,
+    format=resolved_format,
+    usage=resolved_usage,
+    view_formats=resolved_view_formats,
+  )
+  ctx
+}
+
+///|
+/// Reconfigure or resize the surface region backing this canvas context.
+pub fn GpuCanvasContext::configure(
+  self : GpuCanvasContext,
+  width~ : UInt32,
+  height~ : UInt32,
+  format? : TextureFormat,
+  usage? : UInt32,
+  view_formats? : ArrayView[TextureFormat],
+) -> Unit raise GpuError {
+  ensure(
+    width > 0U && height > 0U,
+    "GpuCanvasContext dimensions must be nonzero",
+  )
+  let next_format = format.unwrap_or(self.format)
+  let next_usage = usage.unwrap_or(self.usage)
+  let next_view_formats = match view_formats {
+    Some(vfs) => vfs.to_owned()
+    None => self.view_formats
+  }
+  let next_gen = self.generation + 1U
+  self.device.executor.region_allocate(self.region, {
+    target: Surface(node_id=self.node_id),
+    width,
+    height,
+    format: next_format,
+    usage: next_usage,
+    view_formats: next_view_formats,
+    alpha_opaque: true,
+    generation: next_gen,
+  })
+  self.width = width
+  self.height = height
+  self.format = next_format
+  self.usage = next_usage
+  self.view_formats = next_view_formats
+  self.generation = next_gen
+  self.configured = true
+}
+
+///|
+/// Acquire a `GpuTextureView` for the current frame's drawable texture
+/// (equivalent to W3C `ctx.getCurrentTexture().createView(desc)`).
+pub fn GpuCanvasContext::get_current_texture_view(
+  self : GpuCanvasContext,
+  desc? : TextureViewDescriptor,
+) -> GpuTextureView raise GpuError {
+  ensure(self.configured, "GpuCanvasContext is unconfigured")
+  let handle = self.device.alloc_handle()
+  self.device.executor.create_region_view(handle, self.region, desc)
+  { device: self.device, handle, }
+}
+
+///|
+/// Unconfigure and release the surface region backing this canvas context.
+pub fn GpuCanvasContext::unconfigure(self : GpuCanvasContext) -> Unit {
+  if self.configured {
+    self.configured = false
+    self.device.executor.region_release(self.region)
+  }
+}
+
+///|
+/// Return the UI node id bound to this canvas context.
+pub fn GpuCanvasContext::node_id(self : GpuCanvasContext) -> Int32 {
+  self.node_id
+}
+
+///|
+/// Return the executor region handle backing this canvas context.
+pub fn GpuCanvasContext::region_handle(self : GpuCanvasContext) -> UInt32 {
+  self.region
+}
+
+///|
+/// Return the configured width in device pixels.
+pub fn GpuCanvasContext::width(self : GpuCanvasContext) -> UInt32 {
+  self.width
+}
+
+///|
+/// Return the configured height in device pixels.
+pub fn GpuCanvasContext::height(self : GpuCanvasContext) -> UInt32 {
+  self.height
+}
+
+///|
+/// Return the configured texture format.
+pub fn GpuCanvasContext::format(self : GpuCanvasContext) -> TextureFormat {
+  self.format
 }

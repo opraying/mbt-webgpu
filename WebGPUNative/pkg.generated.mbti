@@ -13,14 +13,17 @@ import {
 type WgpuExecutor
 pub fn WgpuExecutor::destroy(Self) -> Unit
 pub fn WgpuExecutor::new(host? : &@WebGPU.GpuSurfaceHost) -> Self raise @WebGPU.GpuError
+pub fn WgpuExecutor::present_frame(Self) -> Unit
 pub impl @WebGPU.GpuExecutor for WgpuExecutor
 
 pub struct WgpuRuntime {
   // private fields
 }
+pub fn WgpuRuntime::context(Self) -> @WebGPU.GpuContext
 pub fn WgpuRuntime::destroy(Self) -> Unit
 pub fn WgpuRuntime::dispatch(Self, String, String, BytesView) -> @WebGPU.DispatchReply
 pub fn WgpuRuntime::end_frame(Self) -> Unit
+pub fn WgpuRuntime::executor(Self) -> WgpuExecutor
 pub fn[H : @WebGPU.GpuSurfaceHost] WgpuRuntime::new(H) -> Self raise
 pub fn WgpuRuntime::region_paths(Self) -> Array[String]
 pub fn WgpuRuntime::set_density(Self, UInt32) -> Unit
