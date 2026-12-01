@@ -427,49 +427,23 @@ fn WgpuExecutor::allocate_region(
   region : UInt32,
   desc : @gpu.RegionAllocation,
 ) -> Unit raise @gpu.GpuError {
-  let slot = match self.regions.get(region) {
-    Some(slot) => {
-      if slot.texture is Some(texture) {
-        texture.destroy()
-        texture.release()
-      }
-      if slot.surface is Some(surface) {
-        self.present_surface(region, surface)
-      }
-      slot.width = desc.width
-      slot.height = desc.height
-      slot.format = desc.format
-      slot.usage = desc.usage
-      slot.view_formats = desc.view_formats
-      slot.alpha_opaque = desc.alpha_opaque
-      slot.texture = None
-      slot
-    }
-    None => {
-      let slot = {
-        target: desc.target,
-        width: desc.width,
-        height: desc.height,
-        format: desc.format,
-        usage: desc.usage,
-        view_formats: desc.view_formats,
-        alpha_opaque: desc.alpha_opaque,
-        texture: None,
-        surface: None,
-        readback: false,
-        dirty: false,
-      }
-      self.regions[region] = slot
-      slot
-    }
+  let existing = self.regions.get(region)
+  let mut surface = match existing {
+    Some(slot) => slot.surface
+    None => None
   }
-  if desc.target is Surface(node_id~) && slot.surface is None {
+  let mut readback = match existing {
+    Some(slot) => slot.readback
+    None => false
+  }
+  let mut created_surface = false
+  if desc.target is Surface(node_id~) && surface is None {
     match self.host_source(node_id) {
-      Some(Readback) => slot.readback = true
+      Some(Readback) => readback = true
       Some(source) =>
-        if self.create_surface(source) is Some(surface) {
-          slot.surface = Some({
-            surface,
+        if self.create_surface(source) is Some(s) {
+          surface = Some({
+            surface: s,
             node_id,
             direct: false,
             usages: 0,
@@ -481,38 +455,100 @@ fn WgpuExecutor::allocate_region(
             occluded: false,
             needs_reconfigure: false,
           })
+          created_surface = true
         }
       None => ()
     }
   }
-  match (desc.target, slot.surface) {
-    (Surface(node_id~), Some(surface)) => {
+  let mut next_direct = false
+  let mut next_usages : UInt64 = 0
+  match (desc.target, surface) {
+    (Surface(node_id~), Some(s)) => {
       let (host_w, host_h) = self.host_size(node_id)
       let sized = (host_w == 0 && host_h == 0) ||
         (host_w == desc.width && host_h == desc.height)
-      let caps = surface.surface.get_capabilities(self.adapter)
+      let caps = s.surface.get_capabilities(self.adapter)
       let formats = caps.map(fn(c) { c.formats }).unwrap_or([])
-      surface.usages = caps.map(fn(c) { c.usages.bits() }).unwrap_or(0x10)
-      surface.direct = sized &&
+      next_usages = caps.map(fn(c) { c.usages.bits() }).unwrap_or(0x10)
+      next_direct = sized &&
         surface_native(desc.format) &&
         formats.contains(texture_format(desc.format))
-      if surface.direct {
-        self.configure_surface(
-          surface,
-          texture_format(desc.format),
-          texture_formats(desc.view_formats),
-          desc.usage,
-          desc.width,
-          desc.height,
-          desc.alpha_opaque,
-        )
-        return
-      }
-      surface.config = None
     }
     _ => ()
   }
-  slot.texture = Some(self.create_region_texture(slot))
+  let next_texture : @webgpu.Texture? = if next_direct {
+    None
+  } else {
+    let candidate : RegionSlot = {
+      target: desc.target,
+      width: desc.width,
+      height: desc.height,
+      format: desc.format,
+      usage: desc.usage,
+      view_formats: desc.view_formats,
+      alpha_opaque: desc.alpha_opaque,
+      texture: None,
+      surface,
+      readback,
+      dirty: false,
+    }
+    let texture = {
+      errdefer (if created_surface && surface is Some(s) {
+        s.surface.release()
+      })
+      self.create_region_texture(candidate)
+    }
+    Some(texture)
+  }
+  if surface is Some(s) {
+    self.present_surface(region, s)
+    s.usages = next_usages
+    s.direct = next_direct
+    if next_direct {
+      self.configure_surface(
+        s,
+        texture_format(desc.format),
+        texture_formats(desc.view_formats),
+        desc.usage,
+        desc.width,
+        desc.height,
+        desc.alpha_opaque,
+      )
+    } else {
+      s.config = None
+    }
+  }
+  match existing {
+    Some(slot) => {
+      if slot.texture is Some(old_texture) {
+        old_texture.destroy()
+        old_texture.release()
+      }
+      slot.width = desc.width
+      slot.height = desc.height
+      slot.format = desc.format
+      slot.usage = desc.usage
+      slot.view_formats = desc.view_formats
+      slot.alpha_opaque = desc.alpha_opaque
+      slot.texture = next_texture
+      slot.surface = surface
+      slot.readback = readback
+    }
+    None =>
+      self.regions[region] = {
+        target: desc.target,
+        width: desc.width,
+        height: desc.height,
+        format: desc.format,
+        usage: desc.usage,
+        view_formats: desc.view_formats,
+        alpha_opaque: desc.alpha_opaque,
+        texture: next_texture,
+        surface,
+        readback,
+        dirty: false,
+      }
+  }
 }
 
 ///|

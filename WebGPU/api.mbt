@@ -7,7 +7,7 @@
 ///|
 /// Returns the `opraying/webgpu` module version string.
 pub fn version() -> String {
-  "0.3.0"
+  "0.3.1"
 }
 
 ///|
@@ -1483,6 +1483,9 @@ pub fn GpuCanvasContext::configure(
     None => self.view_formats
   }
   let next_gen = self.generation + 1U
+  errdefer {
+    self.configured = false
+  }
   self.device.executor.region_allocate(self.region, {
     target: Surface(node_id=self.node_id),
     width,

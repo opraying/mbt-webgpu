@@ -30,8 +30,11 @@ extern "js" fn make_mock_webgpu_env() -> @JsRuntime.Any =
   #|     errorScopesPopped: 0,
   #|     canvasConfigures: [],
   #|     canvasUnconfigures: 0,
+  #|     destroyedTextures: [],
   #|   };
   #|   let nextScopeErr = null;
+  #|   let nextTexId = 1;
+  #|   let failNextCreateTexture = false;
   #|   const makePass = () => ({
   #|     setPipeline: () => {},
   #|     setBindGroup: (idx, grp, offs) => { log.setBindGroups.push({ idx, offs }); },
@@ -116,7 +119,26 @@ extern "js" fn make_mock_webgpu_env() -> @JsRuntime.Any =
   #|     createRenderPipeline: (d) => { log.pipelines.push(d); return { _kind: 'rp', d }; },
   #|     createComputePipeline: (d) => ({ _kind: 'cp', d }),
   #|     createBuffer: (d) => ({ _kind: 'buf', d, destroy: () => {} }),
-  #|     createTexture: (d) => ({ _kind: 'tex', d, createView: (vd) => ({ _kind: 'view', vd }), destroy: () => {} }),
+  #|     createTexture: (d) => {
+  #|       if (failNextCreateTexture) {
+  #|         failNextCreateTexture = false;
+  #|         throw new Error('mock createTexture failure');
+  #|       }
+  #|       const id = nextTexId++;
+  #|       return {
+  #|         _kind: 'tex',
+  #|         id,
+  #|         d,
+  #|         createView: (vd) => ({ _kind: 'view', vd }),
+  #|         destroy: () => {
+  #|           log.destroyedTextures.push({
+  #|             id,
+  #|             w: d && d.size ? d.size.width : 0,
+  #|             h: d && d.size ? d.size.height : 0,
+  #|           });
+  #|         },
+  #|       };
+  #|     },
   #|     createSampler: (d) => ({ _kind: 'smp', d }),
   #|     createQuerySet: (d) => ({ _kind: 'qs', d }),
   #|     createCommandEncoder: () => ({
@@ -136,6 +158,7 @@ extern "js" fn make_mock_webgpu_env() -> @JsRuntime.Any =
   #|     canvasCtx,
   #|     log,
   #|     setNextScopeOom: (m) => { nextScopeErr = new GPUOutOfMemoryError(m); },
+  #|     setFailNextCreateTexture: () => { failNextCreateTexture = true; },
   #|   };
   #| }
 
@@ -464,4 +487,71 @@ test "WebGpuExecutor GpuCanvasContext over mocked browser GPUDevice" {
   canvas.unconfigure()
   assert_eq(exec.configured_region_count(), 0)
   assert_eq(js_check_canvas_ctx_assertions(js_get_prop(env, "log")), "ok")
+}
+
+///|
+extern "js" fn js_check_offscreen_reconfigure_assertions(
+  log : @JsRuntime.Any,
+) -> String =
+  #| (log) => {
+  #|   const ds = log.destroyedTextures;
+  #|   if (ds.length !== 3) return 'expected 3 destroyed textures, got ' + ds.length;
+  #|   if (ds[0].w !== 64 || ds[0].h !== 32) return 'bad destroyed[0]: ' + JSON.stringify(ds[0]);
+  #|   if (ds[1].w !== 128 || ds[1].h !== 64) return 'bad destroyed[1]: ' + JSON.stringify(ds[1]);
+  #|   if (ds[2].w !== 256 || ds[2].h !== 128) return 'bad destroyed[2]: ' + JSON.stringify(ds[2]);
+  #|   return 'ok';
+  #| }
+
+///|
+extern "js" fn js_destroyed_texture_count(log : @JsRuntime.Any) -> Int32 =
+  #| (log) => log.destroyedTextures.length
+
+///|
+test "WebGpuExecutor offscreen region reconfigure destroys old texture and configure failure guards context" {
+  let env = make_mock_webgpu_env()
+  let device : @WebGPU.GPUDevice = @JsRuntime.identity(
+    js_get_prop(env, "device"),
+  )
+  let log = js_get_prop(env, "log")
+  let exec = WebGpuExecutor::new(device)
+  defer exec.dispose()
+
+  let ctx = @gpu.GpuContext::new(exec)
+  let dev = ctx.device()
+  // No surface context registered for node 20 -> offscreen GPUTexture fallback.
+  let canvas = dev.get_canvas_context(20, width=64U, height=32U)
+  assert_eq(js_destroyed_texture_count(log), 0)
+
+  // Reconfigure must destroy the previous offscreen GPUTexture.
+  canvas.configure(width=128U, height=64U)
+  assert_eq(js_destroyed_texture_count(log), 1)
+
+  // If region_allocate fails, configure must mark context unconfigured so
+  // subsequent get_current_texture_view() fails cleanly.
+  let _ = env.call_method("setFailNextCreateTexture", []) catch {
+    _ => @JsRuntime.undefined()
+  }
+  let alloc_failed = try {
+    canvas.configure(width=256U, height=128U)
+    false
+  } catch {
+    @gpu.GpuError(_) => true
+  }
+  assert_true(alloc_failed)
+  let view_after_fail = try {
+    let _ = canvas.get_current_texture_view()
+    false
+  } catch {
+    @gpu.GpuError(_) => true
+  }
+  assert_true(view_after_fail)
+
+  // Reconfiguring again succeeds, destroys the previous texture, and restores
+  // view acquisition; unconfigure destroys the final texture.
+  canvas.configure(width=256U, height=128U)
+  assert_eq(js_destroyed_texture_count(log), 2)
+  let view = canvas.get_current_texture_view()
+  view.release()
+  canvas.unconfigure()
+  assert_eq(js_check_offscreen_reconfigure_assertions(log), "ok")
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- **Browser Executor (`WebGPUBrowser`)**:
+  - Destroy any previous offscreen `GPUTexture` in `WebGpuExecutor::region_allocate` before overwriting an existing region slot so reconfiguring an offscreen region never leaks GPU memory.
+- **Canvas Surface Lifecycle (`WebGPU`, `WebGPUNative`)**:
+  - Guard `GpuCanvasContext::configure` so a `GpuError` from `region_allocate` resets `configured = false` before re-raising, preventing subsequent `get_current_texture_view()` calls from touching a broken slot.
+  - Make `WgpuExecutor::allocate_region` create new offscreen textures before mutating existing slot state or destroying the old texture, releasing any newly created surface on error.
+
 ## 0.3.0
 
 - **Multi-Region Canvas Surface API (`WebGPU`)**:

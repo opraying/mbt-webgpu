@@ -555,6 +555,14 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_allocate(
       tex_opt = Some(t)
     }
   }
+  match self.regions.get(region) {
+    Some(old) =>
+      match old.texture {
+        Some(t) => t.destroy() catch { _ => () }
+        None => ()
+      }
+    None => ()
+  }
   self.regions.set(region, {
     texture: tex_opt,
     context: ctx_opt,
