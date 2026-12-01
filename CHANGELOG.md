@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0
+
+- **High-level W3C API (`WebGPU`)**:
+  - Added non-blocking async buffer readback (`GpuPendingRead`, `GpuDevice::map_read_begin`, `GpuBuffer::read_async`, `poll`, `cancel`).
+  - Added encoder texture/buffer copies (`copy_buffer_to_texture`, `copy_texture_to_buffer`, `copy_texture_to_texture`), indirect draws/dispatches (`draw_indirect`, `draw_indexed_indirect`, `dispatch_workgroups_indirect`), queries (`GpuQuerySet`, `create_query_set`, `resolve_query_set`, `begin_occlusion_query`, `end_occlusion_query`), debug markers (`push_debug_group`, `pop_debug_group`, `insert_debug_marker`), error scopes (`push_error_scope`, `pop_error_scope`), `layout="auto"` pipelines (optional `layout?`), and typed attachment/timestamp helpers (`color_attachment`, `depth_stencil_attachment`, `timestamp_writes`, `GpuTextureView::as_storage_binding`).
+  - Added bounds validation in `read_buffer` / `map_read_begin` and `bytes_per_row` validation in `write_texture`.
+  - Fixed WGSL `scan_entry_points` to strip `//` line comments and nested `/* ... */` block comments.
+  - Hardened `FakeExecutor` with bounds-checked `write_buffer` and simulated `BufferToBuffer` / `ClearBuffer` copies.
+- **Native FFI & Executor (`WebGPUWgpuFfi`, `WebGPUNative`)**:
+  - Guarded `size > INT32_MAX` before `moonbit_make_bytes` / `memcpy` in C glue and `Buffer::read_mapped_range`.
+  - Fixed uncaptured-error callback table leak (`cb_unregister_uncaptured_error`) and event queue draining on `WgpuExecutor::release_all`.
+  - Fixed `write_texture` unpadded last-row OOB panic and enabled region handles via `copy_texture`.
+  - Hardened swapchain lifecycle (`0x0` guard, host size refresh on `Outdated | Lost`, transient `Timeout` skip, `SuccessSuboptimal` deferred reconfigure, auto-include `unorm_twin` in `view_formats`).
+  - Added `defer` leak protection, concurrent `GpuCommandEncoder` support (`recordings` map), `layout="auto"` support, `StorageTextureView` region dirty tracking, and `read_region_pixel` bounds checks.
+- **Browser Executor (`WebGPUBrowser`)**:
+  - Fixed unsigned `UInt32` JS conversion (`multisample.mask`, `stencilClearValue`, `setStencilReference`, `dynamicOffsets`), depth-only / stencil-only aspect `readOnly` guards, 3-filter error scopes without `uncaptured` duplication, accurate `GpuErrorKind` mapping, stencil face states, `timestampWrites`, `occlusionQuerySet`, canvas `viewFormats` + `unconfigure()`, `UInt64` `.to_double()` preservation, zero-copy `Uint8Array.subarray` uploads, and real `device.limits` / `features` / `wgslLanguageFeatures`.
+- **Infrastructure**:
+  - Added Nix `flake.nix`, `flake.lock`, `.envrc`, `scripts/new-app.sh`, and hardened `prebuild.mbtx` (`USERPROFILE`, `.mooncakes` guard, stderr diagnostics).
+
 ## 0.1.0
 
 - Initial standalone release of `opraying/webgpu` (`native + js`).

@@ -676,11 +676,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_encoder(
     ),
     "create_command_encoder",
   )
-  self.recordings[encoder] = {
-    encoder: native,
-    render: None,
-    compute: None,
-  }
+  self.recordings[encoder] = { encoder: native, render: None, compute: None, }
 }
 
 ///|

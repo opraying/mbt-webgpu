@@ -1,6 +1,6 @@
 ///|
 test "WebGPU version string" {
-  assert_eq(@WebGPU.version(), "0.1.1")
+  assert_eq(@WebGPU.version(), "0.2.0")
 }
 
 ///|
@@ -32,7 +32,11 @@ test "high-level GpuDevice compute workflow on FakeExecutor" {
     },
   ])
   let pl = device.create_pipeline_layout([bgl])
-  let pipeline = device.create_compute_pipeline(pl, shader, entry_point="main")
+  let pipeline = device.create_compute_pipeline(
+    layout=pl,
+    shader,
+    entry_point="main",
+  )
   let bg = device.create_bind_group(bgl, [
     { binding: 0U, resource: buf.as_binding(), },
   ])
@@ -79,7 +83,7 @@ test "high-level GpuDevice render workflow on FakeExecutor" {
   )
   let pl = device.create_pipeline_layout([])
   let pipeline = device.create_render_pipeline(
-    pl,
+    layout=pl,
     shader,
     fragment_module=shader,
     targets=[

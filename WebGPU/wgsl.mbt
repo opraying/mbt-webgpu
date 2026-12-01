@@ -53,12 +53,52 @@ pub fn scan_entry_points(source : String) -> ShaderEntryPoints {
       _ => ()
     }
   }
-  for c in source {
+  let chars = source.to_array()
+  let n = chars.length()
+  let mut i = 0
+  let mut block_depth = 0
+  let mut in_line_comment = false
+  while i < n {
+    let c = chars[i]
+    if in_line_comment {
+      if c == '\n' {
+        in_line_comment = false
+      }
+      i += 1
+      continue
+    }
+    if block_depth > 0 {
+      if c == '/' && i + 1 < n && chars[i + 1] == '*' {
+        block_depth += 1
+        i += 2
+        continue
+      }
+      if c == '*' && i + 1 < n && chars[i + 1] == '/' {
+        block_depth -= 1
+        i += 2
+        continue
+      }
+      i += 1
+      continue
+    }
+    if c == '/' && i + 1 < n && chars[i + 1] == '/' {
+      flush()
+      in_line_comment = true
+      i += 2
+      continue
+    }
+    if c == '/' && i + 1 < n && chars[i + 1] == '*' {
+      flush()
+      block_depth = 1
+      i += 2
+      continue
+    }
     if is_token_char(c) {
       token.write_char(c)
     } else {
       flush()
     }
+    i += 1
   }
   flush()
   points

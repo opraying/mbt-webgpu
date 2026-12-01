@@ -51,7 +51,11 @@ test "high-level GpuDevice compute shader doubles u32 array on real Metal GPU" {
     },
   ])
   let pl = device.create_pipeline_layout([bgl])
-  let pipeline = device.create_compute_pipeline(pl, shader, entry_point="main")
+  let pipeline = device.create_compute_pipeline(
+    layout=pl,
+    shader,
+    entry_point="main",
+  )
   let bg = device.create_bind_group(bgl, [
     { binding: 0U, resource: buf.as_binding(), },
   ])
@@ -105,7 +109,7 @@ test "high-level GpuDevice offscreen render pass draws green triangle on real Me
   )
   let pl = device.create_pipeline_layout([])
   let pipeline = device.create_render_pipeline(
-    pl,
+    layout=pl,
     shader,
     vertex_entry_point="vs",
     fragment_module=shader,

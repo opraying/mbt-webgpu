@@ -274,8 +274,16 @@ pub impl GpuExecutor for FakeExecutor with fn write_buffer(
 ) {
   self.log("write_buffer \{handle} offset=\{offset} bytes=\{data.length()}")
   let target = self.buffer(handle)
+  let buf_len = target.length().to_uint64()
+  let data_len = data.length().to_uint64()
+  if offset > buf_len || data_len > buf_len - offset {
+    raise GpuError(
+      "write_buffer: range \{offset}..+\{data.length()} out of bounds for buffer \{handle} (size \{target.length()})",
+    )
+  }
+  let start = offset.to_int()
   for i, byte in data {
-    target[offset.to_int() + i] = byte
+    target[start + i] = byte
   }
 }
 
@@ -402,6 +410,53 @@ pub impl GpuExecutor for FakeExecutor with fn begin_encoder(
 pub impl GpuExecutor for FakeExecutor with fn encode_copy(self, encoder, copy) {
   self.log("encode_copy \{encoder}")
   self.copies.push(copy)
+  match copy {
+    BufferToBuffer(
+      source~,
+      source_offset~,
+      destination~,
+      destination_offset~,
+      size~,
+    ) => {
+      let bytes = self.copy_out(source, source_offset, size)
+      let dst = self.buffer(destination)
+      let dst_len = dst.length().to_uint64()
+      if destination_offset > dst_len || size > dst_len - destination_offset {
+        raise GpuError(
+          "copy_buffer_to_buffer: destination range out of bounds for buffer \{destination}",
+        )
+      }
+      let start = destination_offset.to_int()
+      for i = 0; i < bytes.length(); i = i + 1 {
+        dst[start + i] = bytes[i]
+      }
+    }
+    ClearBuffer(buffer~, offset~, size~) => {
+      let dst = self.buffer(buffer)
+      let dst_len = dst.length().to_uint64()
+      if offset > dst_len {
+        raise GpuError(
+          "clear_buffer: offset \{offset} out of bounds for buffer \{buffer}",
+        )
+      }
+      let clear_len = match size {
+        Some(s) => {
+          if s > dst_len - offset {
+            raise GpuError(
+              "clear_buffer: size \{s} out of bounds for buffer \{buffer}",
+            )
+          }
+          s.to_int()
+        }
+        None => (dst_len - offset).to_int()
+      }
+      let start = offset.to_int()
+      for i = 0; i < clear_len; i = i + 1 {
+        dst[start + i] = b'\x00'
+      }
+    }
+    _ => ()
+  }
 }
 
 ///|
