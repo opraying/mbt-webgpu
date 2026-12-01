@@ -3,8 +3,8 @@
   "wgpuNative": {
     "repository": "https://github.com/gfx-rs/wgpu-native",
     "baseCommit": "589e6caa4e9fa5596f601e82ca5d3937a1afc829",
-    "patchDir": "gpu/native/wgpu_ffi/native/patches",
-    "srcDir": "scratchpad/wgpu-native-30/src",
+    "patchDir": "WebGPUWgpuFfi/native/patches",
+    "srcDir": "_cache/wgpu-native-30/src",
     "patches": [
       {
         "file": "wgpu-core-30.patch",
@@ -30,5 +30,5 @@
   },
   "webgpuHeadersCommit": "673658bc2bd70ec39fc55ebe6bb0173cf6d0a603",
   "wgpuYmlRef": "589e6caa4e9fa5596f601e82ca5d3937a1afc829",
-  "wgpuYmlNote": "ffi/wgpu.yml at 589e6ca is byte-identical to the previously pinned 6f7d734b and stale against that commit's wgpu.h (no memory_hints enum, DeviceExtras has only trace_path); gpu/native/wgpu_ffi/spec/overlay.json adds what is missing."
+  "wgpuYmlNote": "ffi/wgpu.yml at 589e6ca is byte-identical to the previously pinned 6f7d734b and stale against that commit's wgpu.h (no memory_hints enum, DeviceExtras has only trace_path); WebGPUWgpuFfi/spec/overlay.json adds what is missing."
 }
