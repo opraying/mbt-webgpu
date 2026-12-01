@@ -8,6 +8,10 @@ import {
 // Values
 pub let array_layer_count_undefined : UInt32
 
+pub fn cb_last_uncaptured_error_token() -> UInt64
+
+pub fn cb_unregister_uncaptured_error(UInt64) -> Unit
+
 pub let copy_stride_undefined : UInt32
 
 pub fn create_instance(descriptor? : InstanceDescriptor) -> Instance?

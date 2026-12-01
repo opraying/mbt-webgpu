@@ -126,3 +126,137 @@ test "high-level GpuDevice render workflow on FakeExecutor" {
   view.release()
   tex.destroy()
 }
+
+///|
+test "0.2.0 async readback, copies, queries, indirect, debug markers, and bounds checks" {
+  let fake = @WebGPU.FakeExecutor::new()
+  let device = @WebGPU.GpuDevice::new(fake)
+
+  let src = device.create_buffer(
+    size=8UL,
+    usage=@WebGPU.BUFFER_USAGE_COPY_SRC | @WebGPU.BUFFER_USAGE_COPY_DST,
+  )
+  let dst = device.create_buffer(
+    size=8UL,
+    usage=@WebGPU.BUFFER_USAGE_COPY_SRC |
+      @WebGPU.BUFFER_USAGE_COPY_DST |
+      @WebGPU.BUFFER_USAGE_INDIRECT |
+      @WebGPU.BUFFER_USAGE_QUERY_RESOLVE,
+  )
+  src.write(b"\x11\x22\x33\x44\x55\x66\x77\x88")
+
+  // OOB write_buffer raises GpuError instead of panicking.
+  let write_oob = try {
+    src.write(b"\x01\x02\x03\x04", offset=6UL)
+    false
+  } catch {
+    @WebGPU.GpuError(_) => true
+  }
+  assert_true(write_oob)
+
+  // Underflow / OOB read_buffer raises GpuError.
+  let read_underflow = try {
+    let _ = src.read(offset=12UL)
+    false
+  } catch {
+    @WebGPU.GpuError(_) => true
+  }
+  assert_true(read_underflow)
+
+  // FakeExecutor simulates BufferToBuffer and ClearBuffer.
+  let enc = device.create_command_encoder(label="copies")
+  enc.push_debug_group("copy-group")
+  enc.insert_debug_marker("copy-start")
+  enc.copy_buffer_to_buffer(src, dst, size=8UL)
+  enc.clear_buffer(dst, offset=4UL, size=4UL)
+  enc.pop_debug_group()
+
+  // Queries & indirect draws/dispatches + layout="auto".
+  let qs = device.create_query_set(
+    type_=@WebGPU.QueryType::Occlusion,
+    count=2U,
+    label="occ",
+  )
+  let tex = device.create_texture(
+    width=4U,
+    height=4U,
+    format=@WebGPU.TextureFormat::RGBA8Unorm,
+    usage=@WebGPU.TEXTURE_USAGE_RENDER_ATTACHMENT |
+      @WebGPU.TEXTURE_USAGE_COPY_SRC |
+      @WebGPU.TEXTURE_USAGE_COPY_DST |
+      @WebGPU.TEXTURE_USAGE_STORAGE_BINDING,
+  )
+  let view = tex.create_view()
+  let _ = view.as_storage_binding()
+  let write_tex_bad = try {
+    device.write_texture(tex, b"\x00\x00\x00\x00", bytes_per_row=0U)
+    false
+  } catch {
+    @WebGPU.GpuError(_) => true
+  }
+  assert_true(write_tex_bad)
+
+  enc.copy_buffer_to_texture(src, tex, width=1U, height=1U)
+  enc.copy_texture_to_buffer(tex, dst, width=1U, height=1U)
+  enc.copy_texture_to_texture(tex, tex, width=1U, height=1U)
+
+  let shader = device.create_shader_module(
+    "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); } @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); } @compute @workgroup_size(1) fn cs() {}",
+  )
+  let rp = device.create_render_pipeline(shader, fragment_module=shader, targets=[
+    Some({
+      format: @WebGPU.TextureFormat::RGBA8Unorm,
+      blend: None,
+      write_mask: @WebGPU.COLOR_WRITE_ALL,
+    }),
+  ])
+  let cp = device.create_compute_pipeline(shader, entry_point="cs")
+
+  let rpass = enc.begin_render_pass(
+    [Some(@WebGPU.color_attachment(view))],
+    occlusion_query_set=qs,
+    timestamp_writes=@WebGPU.timestamp_writes(
+      qs,
+      beginning_of_pass_write_index=0U,
+      end_of_pass_write_index=1U,
+    ),
+  )
+  rpass.push_debug_group("draw")
+  rpass.insert_debug_marker("indirect")
+  rpass.set_pipeline(rp)
+  rpass.begin_occlusion_query(0U)
+  rpass.draw_indirect(dst)
+  rpass.draw_indexed_indirect(dst)
+  rpass.end_occlusion_query()
+  rpass.pop_debug_group()
+  rpass.end()
+
+  let cpass = enc.begin_compute_pass()
+  cpass.push_debug_group("compute")
+  cpass.insert_debug_marker("dispatch")
+  cpass.set_pipeline(cp)
+  cpass.dispatch_workgroups_indirect(dst)
+  cpass.pop_debug_group()
+  cpass.end()
+
+  enc.resolve_query_set(qs, query_count=1U, dst)
+  let cb = enc.finish()
+  ignore(device.submit([cb]))
+
+  assert_eq(dst.read(), b"\x11\x22\x33\x44\x00\x00\x00\x00")
+
+  // Async readback (GpuPendingRead).
+  let pending = dst.read_async(offset=0UL, size=4UL)
+  assert_eq(pending.poll(), @WebGPU.MapReadStatus::Ready(b"\x11\x22\x33\x44"))
+  pending.cancel()
+  assert_eq(pending.poll(), @WebGPU.MapReadStatus::Failed)
+
+  // Error scope API.
+  device.push_error_scope()
+  assert_eq(device.pop_error_scope(), [])
+
+  view.release()
+  tex.destroy()
+  src.destroy()
+  dst.destroy()
+}

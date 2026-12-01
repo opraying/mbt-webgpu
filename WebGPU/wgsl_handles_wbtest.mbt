@@ -66,3 +66,21 @@ test "region buckets match webgpu.rs" {
   assert_eq(bucket_region_px(640), 704)
   assert_eq(bucket_region_px(641), 704)
 }
+
+///|
+test "scan_entry_points ignores line and nested block comments" {
+  let source =
+    #|// @vertex fn ignored_line() -> @builtin(position) vec4f { return vec4f(); }
+    #|/* @fragment fn ignored_block() -> @location(0) vec4f { return vec4f(); }
+    #|   /* nested @compute fn ignored_nested() {} */
+    #|   still inside outer comment: @vertex fn also_ignored() {}
+    #|*/
+    #|@vertex fn real_vs() -> @builtin(position) vec4f { return vec4f(); }
+    #|@fragment /* inline comment */ fn real_fs() -> @location(0) vec4f { return vec4f(); }
+    #|@compute @workgroup_size(1) // trailing comment
+    #|fn real_cs() {}
+  let points = scan_entry_points(source)
+  assert_eq(points.vertex, ["real_vs"])
+  assert_eq(points.fragment, ["real_fs"])
+  assert_eq(points.compute, ["real_cs"])
+}
