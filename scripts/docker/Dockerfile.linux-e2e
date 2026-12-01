@@ -1,0 +1,13 @@
+# Linux Desktop real-GPU E2E test image:
+# Real GTK4 + GdkX11/GdkWayland + Xvfb + Vulkan (Mesa Lavapipe) + MoonBit.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential pkg-config python3 nodejs curl ca-certificates git xz-utils unzip \
+      libgtk-4-dev libglib2.0-dev libx11-dev \
+      xvfb xauth dbus-x11 \
+      libvulkan1 mesa-vulkan-drivers vulkan-tools \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+ENV PATH="/root/.moon/bin:${PATH}"
+WORKDIR /work

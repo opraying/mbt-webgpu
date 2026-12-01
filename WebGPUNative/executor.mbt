@@ -55,8 +55,10 @@ priv struct RegionSlot {
 
 ///|
 priv struct MapSlot {
-  staging : @webgpu.Buffer
+  staging : @webgpu.Buffer?
   size : UInt64
+  lead : UInt64
+  len : UInt64
   /// 0 pending, 1 mapped, 2 failed.
   mut state : Int32
   mut bytes : Bytes?
@@ -111,6 +113,8 @@ struct WgpuExecutor {
   command_buffers : Map[UInt32, @webgpu.CommandBuffer]
   regions : Map[UInt32, RegionSlot]
   maps : Map[UInt32, MapSlot]
+  scope_reads : Map[UInt32, Array[@gpu.GpuErrorReport]]
+  comp_reads : Map[UInt32, Array[@gpu.CompilationMessage]]
   /// Copy pipelines into a surface, by `"<format>/<opaque>"`.
   blits : Map[String, (@webgpu.RenderPipeline, @webgpu.BindGroupLayout)]
   recordings : Map[UInt32, Recording]
@@ -132,15 +136,37 @@ fn[T] gpu_fail(message : String) -> T raise @gpu.GpuError {
 }
 
 ///|
+fn parse_instance_backend(name : String) -> @webgpu.InstanceBackend? {
+  match name.to_lower() {
+    "dx12" | "d3d12" => Some(@webgpu.InstanceBackend::dx12())
+    "vulkan" | "vk" => Some(@webgpu.InstanceBackend::vulkan())
+    "metal" | "mtl" => Some(@webgpu.InstanceBackend::metal())
+    "gl" | "gles" | "opengl" => Some(@webgpu.InstanceBackend::gl())
+    "primary" => Some(@webgpu.InstanceBackend::primary())
+    "all" => Some(@webgpu.InstanceBackend::all())
+    _ => None
+  }
+}
+
+///|
 /// Instance, adapter, device and queue, created synchronously. The device
 /// requests the adapter's spec features and limits; `host` resolves the
-/// surface of a region created with a node id.
+/// surface of a region created with a node id. Optional `backend` pins a
+/// specific native backend (`"metal"`, `"vulkan"`, `"dx12"`, `"gl"`).
 pub fn WgpuExecutor::new(
   host? : &@gpu.GpuSurfaceHost,
+  backend? : String,
 ) -> WgpuExecutor raise @gpu.GpuError {
-  guard @webgpu.create_instance() is Some(instance) else {
-    gpu_fail("wgpu: no instance")
+  let instance_opt = match backend.bind(parse_instance_backend) {
+    Some(backends) =>
+      @webgpu.create_instance(
+        descriptor=@webgpu.InstanceDescriptor::new(next_in_chain=[
+          InstanceExtras(@webgpu.InstanceExtras::new(backends~)),
+        ]),
+      )
+    None => @webgpu.create_instance()
   }
+  guard instance_opt is Some(instance) else { gpu_fail("wgpu: no instance") }
   let adapter = match instance.request_adapter_sync() {
     Ok(adapter) => adapter
     Err(message) => {
@@ -259,6 +285,8 @@ pub fn WgpuExecutor::new(
     command_buffers: {},
     regions: {},
     maps: {},
+    scope_reads: {},
+    comp_reads: {},
     blits: {},
     recordings: {},
     frame: 0,
@@ -340,10 +368,13 @@ fn WgpuExecutor::staging_buffer(
 }
 
 ///|
-/// Blocking copy of `height` rows of `texture` from row `y`, tightly packed.
-fn WgpuExecutor::read_rows(
+/// Blocking copy of `height` rows of `texture` from row `y` at `mip_level`/`z`,
+/// tightly packed.
+fn WgpuExecutor::read_rows_at(
   self : WgpuExecutor,
   texture : @webgpu.Texture,
+  mip_level : UInt32,
+  z : UInt32,
   y : UInt32,
   width : UInt32,
   height : UInt32,
@@ -364,7 +395,8 @@ fn WgpuExecutor::read_rows(
   encoder.copy_texture_to_buffer(
     @webgpu.TexelCopyTextureInfo::new(
       texture~,
-      origin=@webgpu.Origin3D::new(y~),
+      mip_level~,
+      origin=@webgpu.Origin3D::new(y~, z~),
       aspect=All,
     ),
     @webgpu.TexelCopyBufferInfo::new(
@@ -390,6 +422,19 @@ fn WgpuExecutor::read_rows(
     padded.reinterpret_as_int(),
     height.reinterpret_as_int(),
   )
+}
+
+///|
+/// Blocking copy of `height` rows of `texture` from row `y`, tightly packed.
+fn WgpuExecutor::read_rows(
+  self : WgpuExecutor,
+  texture : @webgpu.Texture,
+  y : UInt32,
+  width : UInt32,
+  height : UInt32,
+  bpp : UInt32,
+) -> Bytes raise @gpu.GpuError {
+  self.read_rows_at(texture, 0U, 0U, y, width, height, bpp)
 }
 
 ///|

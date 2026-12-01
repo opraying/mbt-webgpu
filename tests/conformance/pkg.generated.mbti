@@ -1,0 +1,35 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/webgpu_conformance"
+
+import {
+  "opraying/webgpu/WebGPU",
+}
+
+// Values
+pub fn run_conformance_blocking(@WebGPU.GpuContext, canvas_nodes? : ArrayView[Int32], on_resize? : (Int32, UInt32, UInt32) -> Unit) -> ConformanceSummary
+
+pub fn run_conformance_callback(@WebGPU.GpuContext, canvas_nodes? : ArrayView[Int32], on_resize? : (Int32, UInt32, UInt32) -> Unit, on_done~ : (ConformanceSummary) -> Unit) -> Unit
+
+pub async fn run_conformance_suite(@WebGPU.GpuContext, canvas_nodes? : ArrayView[Int32], on_resize? : (Int32, UInt32, UInt32) -> Unit) -> ConformanceSummary noraise
+
+// Errors
+
+// Types and methods
+pub(all) struct ConformanceFailure {
+  name : String
+  message : String
+}
+
+pub(all) struct ConformanceSummary {
+  backend : String
+  total : Int32
+  passed : Int32
+  failed : Int32
+  failures : Array[ConformanceFailure]
+}
+pub fn ConformanceSummary::is_ok(Self) -> Bool
+pub fn ConformanceSummary::to_json_string(Self) -> String
+
+// Type aliases
+
+// Traits

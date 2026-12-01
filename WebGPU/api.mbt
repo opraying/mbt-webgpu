@@ -7,8 +7,24 @@
 ///|
 /// Returns the `opraying/webgpu` module version string.
 pub fn version() -> String {
-  "0.3.1"
+  "0.4.0"
 }
+
+///|
+/// `GPUColorWrite.RED` (`0x1`).
+pub const COLOR_WRITE_RED : UInt32 = 0x1U
+
+///|
+/// `GPUColorWrite.GREEN` (`0x2`).
+pub const COLOR_WRITE_GREEN : UInt32 = 0x2U
+
+///|
+/// `GPUColorWrite.BLUE` (`0x4`).
+pub const COLOR_WRITE_BLUE : UInt32 = 0x4U
+
+///|
+/// `GPUColorWrite.ALPHA` (`0x8`).
+pub const COLOR_WRITE_ALPHA : UInt32 = 0x8U
 
 ///|
 /// `GPUBufferUsage.MAP_READ` (`0x0001`).
@@ -194,6 +210,54 @@ pub fn GpuDevice::pop_error_scope(self : GpuDevice) -> Array[GpuErrorReport] {
 }
 
 ///|
+async fn[T, E : Error] suspend_gpu(
+  f : ((T) -> Unit, (E) -> Unit) -> Unit,
+) -> T raise E = "%async.suspend"
+
+///|
+/// Launch a non-failing MoonBit `async` task on both `native` and `js` targets.
+pub fn run_async_task(f : async () -> Unit noraise) -> Unit = "%async.run"
+
+///|
+async fn yield_gpu_executor(executor : &GpuExecutor) -> Unit noraise {
+  suspend_gpu(fn(ok, _err : (GpuError) -> Unit) {
+    executor.wait_async(fn() { ok(()) })
+  }) catch {
+    _ => ()
+  }
+}
+
+///|
+/// Pop the most recent error scope asynchronously, returning all errors
+/// captured within it on both native and browser WebGPU backends.
+pub async fn GpuDevice::pop_error_scope_async(
+  self : GpuDevice,
+) -> Array[GpuErrorReport] noraise {
+  let id = self.alloc_handle()
+  self.executor.pop_error_scope_begin(id)
+  for _i = 0; _i < 100000; _i = _i + 1 {
+    match self.executor.pop_error_scope_poll(id) {
+      Some(errs) => return errs
+      None => yield_gpu_executor(self.executor)
+    }
+  }
+  []
+}
+
+///|
+/// Wait until all previously submitted queue work has completed on the GPU.
+pub async fn GpuDevice::submitted_work_done(self : GpuDevice) -> Unit noraise {
+  let target = self.submit_serial
+  for _i = 0; _i < 100000; _i = _i + 1 {
+    self.executor.poll()
+    if self.executor.completed_serial() >= target {
+      return
+    }
+    yield_gpu_executor(self.executor)
+  }
+}
+
+///|
 /// Typed GPU buffer handle.
 pub struct GpuBuffer {
   device : GpuDevice
@@ -253,13 +317,28 @@ pub struct GpuBindGroup {
 ///|
 /// Typed render pipeline handle.
 pub struct GpuRenderPipeline {
+  device : GpuDevice
   handle : UInt32
 }
 
 ///|
 /// Typed compute pipeline handle.
 pub struct GpuComputePipeline {
+  device : GpuDevice
   handle : UInt32
+}
+
+///|
+/// Pre-recorded reusable render bundle (`GPURenderBundle`).
+pub struct GpuRenderBundle {
+  priv commands : Array[PassCommand]
+}
+
+///|
+/// Encoder for recording a reusable `GpuRenderBundle` (`GPURenderBundleEncoder`).
+pub struct GpuRenderBundleEncoder {
+  priv commands : Array[PassCommand]
+  mut finished : Bool
 }
 
 ///|
@@ -292,9 +371,16 @@ pub struct GpuComputePass {
 ///|
 /// Typed GPU query set handle (occlusion or timestamp queries).
 pub struct GpuQuerySet {
+  device : GpuDevice
   handle : UInt32
   type_ : QueryType
   count : UInt32
+}
+
+///|
+/// Destroy this query set on the device.
+pub fn GpuQuerySet::destroy(self : GpuQuerySet) -> Unit {
+  self.device.executor.destroy_query_set(self.handle)
 }
 
 ///|
@@ -314,6 +400,23 @@ pub fn GpuPendingRead::poll(self : GpuPendingRead) -> MapReadStatus {
 /// Cancel and release a pending asynchronous buffer readback.
 pub fn GpuPendingRead::cancel(self : GpuPendingRead) -> Unit {
   self.device.executor.map_read_cancel(self.id)
+}
+
+///|
+/// Await completion of this pending readback asynchronously on both native
+/// and browser WebGPU, releasing its staging slot before returning.
+pub async fn GpuPendingRead::wait(
+  self : GpuPendingRead,
+) -> Bytes raise GpuError {
+  defer self.cancel()
+  for _i = 0; _i < 100000; _i = _i + 1 {
+    match self.poll() {
+      Ready(bytes) => return bytes
+      Failed => raise GpuError("async GPU readback failed")
+      Pending => yield_gpu_executor(self.device.executor)
+    }
+  }
+  raise GpuError("async GPU readback timed out")
 }
 
 ///|
@@ -462,7 +565,7 @@ pub fn GpuDevice::create_query_set(
 ) -> GpuQuerySet raise GpuError {
   let handle = self.alloc_handle()
   self.executor.create_query_set(handle, { label, type_, count, })
-  { handle, type_, count, }
+  { device: self, handle, type_, count, }
 }
 
 ///|
@@ -505,9 +608,11 @@ pub fn GpuDevice::write_texture(
   bytes_per_row~ : UInt32,
   width? : UInt32,
   height? : UInt32,
+  depth_or_array_layers~ : UInt32 = 1U,
   mip_level~ : UInt32 = 0U,
   x~ : UInt32 = 0U,
   y~ : UInt32 = 0U,
+  z~ : UInt32 = 0U,
 ) -> Unit raise GpuError {
   let w = width.unwrap_or(texture.width)
   let h = height.unwrap_or(texture.height)
@@ -522,9 +627,11 @@ pub fn GpuDevice::write_texture(
       mip_level,
       x,
       y,
+      z,
       bytes_per_row,
       width: w,
       height: h,
+      depth_or_array_layers,
     },
     data,
   )
@@ -695,7 +802,23 @@ pub fn GpuDevice::create_render_pipeline(
       alpha_to_coverage_enabled,
     },
   })
-  { handle, }
+  { device: self, handle, }
+}
+
+///|
+/// Reflect the bind group layout at `index` from this render pipeline
+/// (works with both explicit layouts and `layout="auto"`).
+pub fn GpuRenderPipeline::get_bind_group_layout(
+  self : GpuRenderPipeline,
+  index : UInt32,
+) -> GpuBindGroupLayout raise GpuError {
+  let layout_handle = self.device.alloc_handle()
+  self.device.executor.render_pipeline_bind_group_layout(
+    self.handle,
+    index,
+    layout_handle,
+  )
+  { handle: layout_handle, }
 }
 
 ///|
@@ -717,7 +840,207 @@ pub fn GpuDevice::create_compute_pipeline(
     shader: shader.handle,
     entry_point,
   })
-  { handle, }
+  { device: self, handle, }
+}
+
+///|
+/// Reflect the bind group layout at `index` from this compute pipeline
+/// (works with both explicit layouts and `layout="auto"`).
+pub fn GpuComputePipeline::get_bind_group_layout(
+  self : GpuComputePipeline,
+  index : UInt32,
+) -> GpuBindGroupLayout raise GpuError {
+  let layout_handle = self.device.alloc_handle()
+  self.device.executor.compute_pipeline_bind_group_layout(
+    self.handle,
+    index,
+    layout_handle,
+  )
+  { handle: layout_handle, }
+}
+
+///|
+/// Create a `GpuRenderBundleEncoder` for recording reusable draw commands.
+pub fn GpuDevice::create_render_bundle_encoder(
+  _self : GpuDevice,
+  color_formats~ : ArrayView[TextureFormat?] = [],
+  depth_stencil_format? : TextureFormat,
+  sample_count~ : UInt32 = 1U,
+  label? : String,
+) -> GpuRenderBundleEncoder {
+  ignore(color_formats)
+  ignore(depth_stencil_format)
+  ignore(sample_count)
+  ignore(label)
+  { commands: [], finished: false, }
+}
+
+///|
+/// Bind a render pipeline inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::set_pipeline(
+  self : GpuRenderBundleEncoder,
+  pipeline : GpuRenderPipeline,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(SetPipeline(pipeline.handle))
+}
+
+///|
+/// Bind a bind group inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::set_bind_group(
+  self : GpuRenderBundleEncoder,
+  index : UInt32,
+  group : GpuBindGroup,
+  dynamic_offsets~ : ArrayView[UInt32] = [],
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(
+    SetBindGroup(
+      index~,
+      group=group.handle,
+      dynamic_offsets=dynamic_offsets.to_owned(),
+    ),
+  )
+}
+
+///|
+/// Bind a vertex buffer inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::set_vertex_buffer(
+  self : GpuRenderBundleEncoder,
+  slot : UInt32,
+  buffer : GpuBuffer,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(
+    SetVertexBuffer(slot~, buffer=buffer.handle, offset~, size~),
+  )
+}
+
+///|
+/// Bind an index buffer inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::set_index_buffer(
+  self : GpuRenderBundleEncoder,
+  buffer : GpuBuffer,
+  format : IndexFormat,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(
+    SetIndexBuffer(buffer=buffer.handle, format~, offset~, size~),
+  )
+}
+
+///|
+/// Record a non-indexed draw call inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::draw(
+  self : GpuRenderBundleEncoder,
+  vertex_count : UInt32,
+  instance_count~ : UInt32 = 1U,
+  first_vertex~ : UInt32 = 0U,
+  first_instance~ : UInt32 = 0U,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(
+    Draw(vertex_count~, instance_count~, first_vertex~, first_instance~),
+  )
+}
+
+///|
+/// Record an indexed draw call inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::draw_indexed(
+  self : GpuRenderBundleEncoder,
+  index_count : UInt32,
+  instance_count~ : UInt32 = 1U,
+  first_index~ : UInt32 = 0U,
+  base_vertex~ : Int32 = 0,
+  first_instance~ : UInt32 = 0U,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(
+    DrawIndexed(
+      index_count~,
+      instance_count~,
+      first_index~,
+      base_vertex~,
+      first_instance~,
+    ),
+  )
+}
+
+///|
+/// Record an indirect non-indexed draw call inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::draw_indirect(
+  self : GpuRenderBundleEncoder,
+  indirect_buffer : GpuBuffer,
+  indirect_offset~ : UInt64 = 0UL,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(
+    DrawIndirect(
+      buffer=indirect_buffer.handle,
+      offset=indirect_offset,
+      indexed=false,
+    ),
+  )
+}
+
+///|
+/// Record an indirect indexed draw call inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::draw_indexed_indirect(
+  self : GpuRenderBundleEncoder,
+  indirect_buffer : GpuBuffer,
+  indirect_offset~ : UInt64 = 0UL,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(
+    DrawIndirect(
+      buffer=indirect_buffer.handle,
+      offset=indirect_offset,
+      indexed=true,
+    ),
+  )
+}
+
+///|
+/// Push a labeled debug group inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::push_debug_group(
+  self : GpuRenderBundleEncoder,
+  label : String,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(PushDebugGroup(label))
+}
+
+///|
+/// Pop the active debug group inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::pop_debug_group(
+  self : GpuRenderBundleEncoder,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(PopDebugGroup)
+}
+
+///|
+/// Insert a debug marker inside this render bundle encoder.
+pub fn GpuRenderBundleEncoder::insert_debug_marker(
+  self : GpuRenderBundleEncoder,
+  label : String,
+) -> Unit raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.commands.push(InsertDebugMarker(label))
+}
+
+///|
+/// Finish recording commands and produce a reusable `GpuRenderBundle`.
+pub fn GpuRenderBundleEncoder::finish(
+  self : GpuRenderBundleEncoder,
+) -> GpuRenderBundle raise GpuError {
+  ensure(!self.finished, "render bundle encoder already finished")
+  self.finished = true
+  { commands: self.commands.copy(), }
 }
 
 ///|
@@ -777,6 +1100,18 @@ pub fn GpuBuffer::read_async(
 }
 
 ///|
+/// Asynchronously read back bytes from this buffer (works identically on
+/// native and browser WebGPU, including unaligned ranges).
+pub async fn GpuBuffer::read_async_bytes(
+  self : GpuBuffer,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Bytes raise GpuError {
+  let pending = self.read_async(offset~, size?)
+  pending.wait()
+}
+
+///|
 /// Destroy this buffer on the device.
 pub fn GpuBuffer::destroy(self : GpuBuffer) -> Unit {
   self.device.executor.destroy_buffer(self.handle)
@@ -807,6 +1142,44 @@ pub fn GpuTexture::create_view(
 /// Read back tightly packed RGBA8 pixels from this texture.
 pub fn GpuTexture::read_rgba8(self : GpuTexture) -> Bytes raise GpuError {
   self.device.read_texture_rgba8(self)
+}
+
+///|
+/// Begin an asynchronous readback of tightly packed RGBA8 pixels from this
+/// texture at `mip_level` / `array_layer`.
+pub fn GpuTexture::read_rgba8_begin(
+  self : GpuTexture,
+  mip_level~ : UInt32 = 0U,
+  array_layer~ : UInt32 = 0U,
+  width? : UInt32,
+  height? : UInt32,
+) -> GpuPendingRead raise GpuError {
+  let w = width.unwrap_or(self.width)
+  let h = height.unwrap_or(self.height)
+  let id = self.device.alloc_handle()
+  self.device.executor.read_texture_rgba8_begin(
+    id,
+    self.handle,
+    mip_level,
+    array_layer,
+    w,
+    h,
+  )
+  { device: self.device, id, }
+}
+
+///|
+/// Asynchronously read back tightly packed RGBA8 pixels from this texture
+/// (works identically on native and browser WebGPU).
+pub async fn GpuTexture::read_rgba8_async(
+  self : GpuTexture,
+  mip_level~ : UInt32 = 0U,
+  array_layer~ : UInt32 = 0U,
+  width? : UInt32,
+  height? : UInt32,
+) -> Bytes raise GpuError {
+  let pending = self.read_rgba8_begin(mip_level~, array_layer~, width?, height?)
+  pending.wait()
 }
 
 ///|
@@ -847,6 +1220,22 @@ pub fn GpuShaderModule::compilation_info(
   self : GpuShaderModule,
 ) -> Array[CompilationMessage] {
   self.device.executor.shader_compilation_info(self.handle)
+}
+
+///|
+/// Query WGSL compilation diagnostics asynchronously on both native and browser WebGPU.
+pub async fn GpuShaderModule::compilation_info_async(
+  self : GpuShaderModule,
+) -> Array[CompilationMessage] noraise {
+  let id = self.device.alloc_handle()
+  self.device.executor.shader_compilation_info_begin(id, self.handle)
+  for _i = 0; _i < 100000; _i = _i + 1 {
+    match self.device.executor.shader_compilation_info_poll(id) {
+      Some(msgs) => return msgs
+      None => yield_gpu_executor(self.device.executor)
+    }
+  }
+  []
 }
 
 ///|
@@ -916,8 +1305,11 @@ pub fn GpuCommandEncoder::copy_buffer_to_texture(
   destination : GpuTexture,
   mip_level~ : UInt32 = 0U,
   origin~ : (UInt32, UInt32) = (0U, 0U),
+  origin_z~ : UInt32 = 0U,
   width? : UInt32,
   height? : UInt32,
+  depth_or_array_layers~ : UInt32 = 1U,
+  aspect~ : TextureAspect = All,
 ) -> Unit raise GpuError {
   self.device.executor.encode_copy(
     self.handle,
@@ -929,8 +1321,11 @@ pub fn GpuCommandEncoder::copy_buffer_to_texture(
       texture=destination.handle,
       mip_level~,
       origin~,
+      origin_z~,
       width=width.unwrap_or(destination.width),
       height=height.unwrap_or(destination.height),
+      depth_or_array_layers~,
+      aspect~,
     ),
   )
 }
@@ -942,12 +1337,15 @@ pub fn GpuCommandEncoder::copy_texture_to_buffer(
   source : GpuTexture,
   mip_level~ : UInt32 = 0U,
   origin~ : (UInt32, UInt32) = (0U, 0U),
+  origin_z~ : UInt32 = 0U,
   destination : GpuBuffer,
   buffer_offset~ : UInt64 = 0UL,
   bytes_per_row? : UInt32,
   rows_per_image? : UInt32,
   width? : UInt32,
   height? : UInt32,
+  depth_or_array_layers~ : UInt32 = 1U,
+  aspect~ : TextureAspect = All,
 ) -> Unit raise GpuError {
   self.device.executor.encode_copy(
     self.handle,
@@ -955,8 +1353,11 @@ pub fn GpuCommandEncoder::copy_texture_to_buffer(
       texture=source.handle,
       mip_level~,
       origin~,
+      origin_z~,
       width=width.unwrap_or(source.width),
       height=height.unwrap_or(source.height),
+      depth_or_array_layers~,
+      aspect~,
       buffer=destination.handle,
       buffer_offset~,
       bytes_per_row~,
@@ -972,11 +1373,15 @@ pub fn GpuCommandEncoder::copy_texture_to_texture(
   source : GpuTexture,
   source_mip_level~ : UInt32 = 0U,
   source_origin~ : (UInt32, UInt32) = (0U, 0U),
+  source_origin_z~ : UInt32 = 0U,
   destination : GpuTexture,
   destination_mip_level~ : UInt32 = 0U,
   destination_origin~ : (UInt32, UInt32) = (0U, 0U),
+  destination_origin_z~ : UInt32 = 0U,
   width? : UInt32,
   height? : UInt32,
+  depth_or_array_layers~ : UInt32 = 1U,
+  aspect~ : TextureAspect = All,
 ) -> Unit raise GpuError {
   self.device.executor.encode_copy(
     self.handle,
@@ -984,11 +1389,15 @@ pub fn GpuCommandEncoder::copy_texture_to_texture(
       source=source.handle,
       source_mip_level~,
       source_origin~,
+      source_origin_z~,
       destination=destination.handle,
       destination_mip_level~,
       destination_origin~,
+      destination_origin_z~,
       width=width.unwrap_or(source.width),
       height=height.unwrap_or(source.height),
+      depth_or_array_layers~,
+      aspect~,
     ),
   )
 }
@@ -1297,6 +1706,19 @@ pub fn GpuRenderPass::insert_debug_marker(
 }
 
 ///|
+/// Replay one or more pre-recorded `GpuRenderBundle`s inside this render pass.
+pub fn GpuRenderPass::execute_bundles(
+  self : GpuRenderPass,
+  bundles : ArrayView[GpuRenderBundle],
+) -> Unit raise GpuError {
+  for bundle in bundles {
+    for cmd in bundle.commands {
+      self.device.executor.render_command(self.encoder, cmd)
+    }
+  }
+}
+
+///|
 /// End this render pass.
 pub fn GpuRenderPass::end(self : GpuRenderPass) -> Unit raise GpuError {
   self.device.executor.end_render_pass(self.encoder)
@@ -1424,7 +1846,7 @@ pub fn GpuDevice::get_canvas_context(
   let resolved_format = match format {
     Some(f) => f
     None =>
-      if self.facts().backend == "metal" {
+      if self.facts().backend == "metal" || self.facts().backend == "dx12" {
         TextureFormat::BGRA8Unorm
       } else {
         region_format
@@ -1549,6 +1971,33 @@ pub fn GpuCanvasContext::width(self : GpuCanvasContext) -> UInt32 {
 /// Return the configured height in device pixels.
 pub fn GpuCanvasContext::height(self : GpuCanvasContext) -> UInt32 {
   self.height
+}
+
+///|
+/// Begin an asynchronous readback of tightly packed RGBA8 pixels from this
+/// configured canvas surface region.
+pub fn GpuCanvasContext::read_rgba8_begin(
+  self : GpuCanvasContext,
+) -> GpuPendingRead raise GpuError {
+  ensure(self.configured, "GpuCanvasContext is unconfigured")
+  let id = self.device.alloc_handle()
+  self.device.executor.read_region_rgba8_begin(
+    id,
+    self.region,
+    self.width,
+    self.height,
+  )
+  { device: self.device, id, }
+}
+
+///|
+/// Asynchronously read back tightly packed RGBA8 pixels from this configured
+/// canvas surface region (works on both native surfaces and browser canvases).
+pub async fn GpuCanvasContext::read_rgba8_async(
+  self : GpuCanvasContext,
+) -> Bytes raise GpuError {
+  let pending = self.read_rgba8_begin()
+  pending.wait()
 }
 
 ///|

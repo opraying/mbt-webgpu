@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0
+
+- **Async W3C Readback, Pipelines, Render Bundles & 3D/Array Copies (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:
+  - Added zero-FFI `%async.suspend` / `%async.run` async W3C methods on `WebGPU`: `run_async_task`, `GpuPendingRead::wait`, `GpuBuffer::read_async_bytes`, `GpuTexture::read_rgba8_begin`/`read_rgba8_async`, `GpuCanvasContext::read_rgba8_begin`/`read_rgba8_async`, `GpuDevice::pop_error_scope_async`, `GpuShaderModule::compilation_info_async`, and `GpuDevice::submitted_work_done`.
+  - Added `COLOR_WRITE_{RED,GREEN,BLUE,ALPHA}`, `GpuRenderPipeline::get_bind_group_layout`, `GpuComputePipeline::get_bind_group_layout`, `GpuQuerySet::destroy`, `GpuRenderBundle` / `GpuRenderBundleEncoder` (`create_render_bundle_encoder`, `finish`, `GpuRenderPass::execute_bundles`), and 3D/array/aspect parameters (`z`, `depth_or_array_layers`, `aspect`) on `write_texture` and `copy_*` commands.
+  - Added optional `backend? : String` selection (`"metal"`, `"vulkan"`, `"dx12"`, `"gl"`) on `WgpuExecutor::new` and `WgpuRuntime::new`, and aligned default DX12 canvas format to `BGRA8Unorm`.
+- **Real-GPU Bug Fixes (`WebGPUNative`, `WebGPUBrowser`)**:
+  - Fixed 4-byte `COPY_BUFFER_ALIGNMENT` and zero-size buffer readback guards in both `WgpuExecutor` (`read_buffer` / `map_read_begin`) and `WebGpuExecutor` (`map_read_begin`).
+  - Fixed `WgpuExecutor` `QuerySet` double-drop panic in `wgpu-native` (`destroy_query_set` and runtime teardown now release cleanly without double-removing `QuerySetId`).
+  - Fixed `WebGPUBrowser` 64-bit `GPUSupportedLimits` (`maxBufferSize`, `maxUniformBufferBindingSize`, `maxStorageBufferBindingSize`) overflow, safe `requiredFeatures` negotiation, async `Promise.all` error scope popping without uncaptured error leakage, real `getCompilationInfo()`, and real `read_texture_rgba8_begin` / `read_region_rgba8_begin` with 256-byte row unpadding, `BGRA8` swizzle, and `RGBA16Float` decoding.
+- **Real Multi-Platform GPU E2E Verification (`tests/`, `scripts/test-platform-e2e.sh`)**:
+  - Added shared 16-suite zero-FFI W3C WebGPU conformance suite (`tests/conformance`) with exact pixel RGBA & buffer byte assertions.
+  - Added platform E2E suites verified on real GPU drivers and real browser/WebView engines: macOS Metal (`CAMetalLayer`, `AppKit` `NSWindow`, and `WebKit` `WKWebView` `--target js`), iOS Simulator (`ios-aarch64-simulator` Metal), Ubuntu 24.04 Docker (`opraying/linux` GTK4 + `GdkX11` + Mesa Lavapipe Vulkan), Windows 11 (`opraying/win32` `HWND` Vulkan `:direct`, native DX12, and Microsoft Edge `--target js` Dawn D3D12), and Android (`android-aarch64` NDK cross-link).
+  - Upgraded `scripts/test-sdk-consumer.sh` native consumer smoke test to execute a real `WgpuExecutor` compute shader (`7 * 6 = 42`).
+
 ## 0.3.1
 
 - **Browser Executor (`WebGPUBrowser`)**:

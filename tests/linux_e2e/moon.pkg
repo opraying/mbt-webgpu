@@ -1,0 +1,11 @@
+import {
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/webgpu/WebGPUNative" @native,
+  "opraying/webgpu_conformance" @conf,
+  "opraying/linux/LinuxRuntime",
+  "opraying/linux/Gtk",
+  "opraying/linux/GdkX11",
+  "opraying/linux/GdkWayland",
+} for "test"
+
+supported_targets = "native"

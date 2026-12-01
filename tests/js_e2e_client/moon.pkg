@@ -1,0 +1,11 @@
+import {
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/webgpu/WebGPUBrowser" @browser,
+  "opraying/webgpu_conformance" @conf,
+  "opraying/js/JsRuntime" @JsRuntime,
+  "opraying/js/WebGPU" @WebGPU,
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "js"

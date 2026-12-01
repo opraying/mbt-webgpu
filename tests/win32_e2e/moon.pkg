@@ -1,0 +1,14 @@
+import {
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/webgpu/WebGPUNative" @native,
+  "opraying/webgpu_conformance" @conf,
+  "opraying/win32/Win32Runtime",
+  "opraying/win32/Winuser",
+  "opraying/win32/Libloaderapi",
+}
+
+supported_targets = "native"
+
+options(
+  is_main: true,
+)

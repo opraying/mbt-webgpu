@@ -1,0 +1,26 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/webgpu_android_e2e"
+
+import {
+  "opraying/jni/JniRuntime",
+  "opraying/webgpu/WebGPU",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AndroidSurfaceHost {
+  windows : Map[Int32, UInt64]
+  sizes : Map[Int32, (Int32, Int32)]
+}
+pub fn AndroidSurfaceHost::attach_surface(Self, Int32, @JniRuntime.JObject) -> Unit raise @JniRuntime.JniError
+pub fn AndroidSurfaceHost::destroy(Self) -> Unit
+pub fn AndroidSurfaceHost::new() -> Self
+pub fn AndroidSurfaceHost::resize(Self, Int32, UInt32, UInt32) -> Unit
+pub impl @WebGPU.GpuSurfaceHost for AndroidSurfaceHost
+
+// Type aliases
+
+// Traits

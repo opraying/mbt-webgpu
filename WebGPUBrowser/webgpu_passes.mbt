@@ -49,36 +49,58 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn encode_copy(
       texture~,
       mip_level~,
       origin~,
+      origin_z~,
       width~,
       height~,
+      depth_or_array_layers~,
+      aspect~,
     ) => {
       let b = self.lookup_buffer(buffer)
       let t = self.lookup_texture(texture)
-      rec.encoder.copy_buffer_to_texture_typed(
-        buffer=b,
-        offset=buffer_offset.to_double(),
-        bytes_per_row?=bytes_per_row.map(fn(v) { v.reinterpret_as_int() }),
-        rows_per_image?=rows_per_image.map(fn(v) { v.reinterpret_as_int() }),
-        texture=t,
-        mip_level=mip_level.reinterpret_as_int(),
-        origin=@WebGPU.GPUOrigin3D::new(
-          x=origin.0.reinterpret_as_int(),
-          y=origin.1.reinterpret_as_int(),
-        ),
-        copy_size=@WebGPU.GPUExtent3D::new(
-          width=width.reinterpret_as_int(),
-          height=height.reinterpret_as_int(),
-        ),
-      ) catch {
-        e => raise js_err(e)
+      let src = js_new_obj()
+      js_set(src, "buffer", b.as_any())
+      js_set_f64(src, "offset", buffer_offset.to_double())
+      match bytes_per_row {
+        Some(bpr) => js_set_u32(src, "bytesPerRow", bpr)
+        None => ()
       }
+      match rows_per_image {
+        Some(rpi) => js_set_u32(src, "rowsPerImage", rpi)
+        None => ()
+      }
+      let dst = js_new_obj()
+      js_set(dst, "texture", t.as_any())
+      js_set_u32(dst, "mipLevel", mip_level)
+      let orig = js_new_obj()
+      js_set_u32(orig, "x", origin.0)
+      js_set_u32(orig, "y", origin.1)
+      js_set_u32(orig, "z", origin_z)
+      js_set(dst, "origin", orig)
+      js_set_str(dst, "aspect", to_web_aspect_str(aspect))
+      let layers = if depth_or_array_layers == 0U {
+        1U
+      } else {
+        depth_or_array_layers
+      }
+      let ext = js_new_obj()
+      js_set_u32(ext, "width", width)
+      js_set_u32(ext, "height", height)
+      js_set_u32(ext, "depthOrArrayLayers", layers)
+      let _ = rec.encoder
+        .as_any()
+        .call_method("copyBufferToTexture", [src, dst, ext]) catch {
+          e => raise js_err(e)
+        }
     }
     TextureToBuffer(
       texture~,
       mip_level~,
       origin~,
+      origin_z~,
       width~,
       height~,
+      depth_or_array_layers~,
+      aspect~,
       buffer~,
       buffer_offset~,
       bytes_per_row~,
@@ -86,57 +108,89 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn encode_copy(
     ) => {
       let t = self.lookup_texture(texture)
       let b = self.lookup_buffer(buffer)
-      rec.encoder.copy_texture_to_buffer_typed(
-        texture=t,
-        mip_level=mip_level.reinterpret_as_int(),
-        origin=@WebGPU.GPUOrigin3D::new(
-          x=origin.0.reinterpret_as_int(),
-          y=origin.1.reinterpret_as_int(),
-        ),
-        buffer=b,
-        offset=buffer_offset.to_double(),
-        bytes_per_row?=bytes_per_row.map(fn(v) { v.reinterpret_as_int() }),
-        rows_per_image?=rows_per_image.map(fn(v) { v.reinterpret_as_int() }),
-        copy_size=@WebGPU.GPUExtent3D::new(
-          width=width.reinterpret_as_int(),
-          height=height.reinterpret_as_int(),
-        ),
-      ) catch {
-        e => raise js_err(e)
+      let src = js_new_obj()
+      js_set(src, "texture", t.as_any())
+      js_set_u32(src, "mipLevel", mip_level)
+      let orig = js_new_obj()
+      js_set_u32(orig, "x", origin.0)
+      js_set_u32(orig, "y", origin.1)
+      js_set_u32(orig, "z", origin_z)
+      js_set(src, "origin", orig)
+      js_set_str(src, "aspect", to_web_aspect_str(aspect))
+      let dst = js_new_obj()
+      js_set(dst, "buffer", b.as_any())
+      js_set_f64(dst, "offset", buffer_offset.to_double())
+      match bytes_per_row {
+        Some(bpr) => js_set_u32(dst, "bytesPerRow", bpr)
+        None => ()
       }
+      match rows_per_image {
+        Some(rpi) => js_set_u32(dst, "rowsPerImage", rpi)
+        None => ()
+      }
+      let layers = if depth_or_array_layers == 0U {
+        1U
+      } else {
+        depth_or_array_layers
+      }
+      let ext = js_new_obj()
+      js_set_u32(ext, "width", width)
+      js_set_u32(ext, "height", height)
+      js_set_u32(ext, "depthOrArrayLayers", layers)
+      let _ = rec.encoder
+        .as_any()
+        .call_method("copyTextureToBuffer", [src, dst, ext]) catch {
+          e => raise js_err(e)
+        }
     }
     TextureToTexture(
       source~,
       source_mip_level~,
       source_origin~,
+      source_origin_z~,
       destination~,
       destination_mip_level~,
       destination_origin~,
+      destination_origin_z~,
       width~,
       height~,
+      depth_or_array_layers~,
+      aspect~,
     ) => {
       let s = self.lookup_texture(source)
       let d = self.lookup_texture(destination)
-      rec.encoder.copy_texture_to_texture_typed(
-        source=s,
-        source_mip_level=source_mip_level.reinterpret_as_int(),
-        source_origin=@WebGPU.GPUOrigin3D::new(
-          x=source_origin.0.reinterpret_as_int(),
-          y=source_origin.1.reinterpret_as_int(),
-        ),
-        destination=d,
-        destination_mip_level=destination_mip_level.reinterpret_as_int(),
-        destination_origin=@WebGPU.GPUOrigin3D::new(
-          x=destination_origin.0.reinterpret_as_int(),
-          y=destination_origin.1.reinterpret_as_int(),
-        ),
-        copy_size=@WebGPU.GPUExtent3D::new(
-          width=width.reinterpret_as_int(),
-          height=height.reinterpret_as_int(),
-        ),
-      ) catch {
-        e => raise js_err(e)
+      let src = js_new_obj()
+      js_set(src, "texture", s.as_any())
+      js_set_u32(src, "mipLevel", source_mip_level)
+      let sorig = js_new_obj()
+      js_set_u32(sorig, "x", source_origin.0)
+      js_set_u32(sorig, "y", source_origin.1)
+      js_set_u32(sorig, "z", source_origin_z)
+      js_set(src, "origin", sorig)
+      js_set_str(src, "aspect", to_web_aspect_str(aspect))
+      let dst = js_new_obj()
+      js_set(dst, "texture", d.as_any())
+      js_set_u32(dst, "mipLevel", destination_mip_level)
+      let dorig = js_new_obj()
+      js_set_u32(dorig, "x", destination_origin.0)
+      js_set_u32(dorig, "y", destination_origin.1)
+      js_set_u32(dorig, "z", destination_origin_z)
+      js_set(dst, "origin", dorig)
+      js_set_str(dst, "aspect", to_web_aspect_str(aspect))
+      let layers = if depth_or_array_layers == 0U {
+        1U
+      } else {
+        depth_or_array_layers
       }
+      let ext = js_new_obj()
+      js_set_u32(ext, "width", width)
+      js_set_u32(ext, "height", height)
+      js_set_u32(ext, "depthOrArrayLayers", layers)
+      let _ = rec.encoder
+        .as_any()
+        .call_method("copyTextureToTexture", [src, dst, ext]) catch {
+          e => raise js_err(e)
+        }
     }
     ClearBuffer(buffer~, offset~, size~) => {
       let b = self.lookup_buffer(buffer)

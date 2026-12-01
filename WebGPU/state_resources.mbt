@@ -184,7 +184,14 @@ fn[E : GpuExecutor] GpuState::write_texture(
     entry.height.to_uint64(),
     "writeTexture \{request.width}x\{request.height} at (\{request.x}, \{request.y}) exceeds texture \{texture} (\{entry.width}, \{entry.height})",
   )
-  let needed = request.bytes_per_row.to_uint64() * request.height.to_uint64()
+  let layers = if request.depth_or_array_layers == 0U {
+    1UL
+  } else {
+    request.depth_or_array_layers.to_uint64()
+  }
+  let needed = request.bytes_per_row.to_uint64() *
+    request.height.to_uint64() *
+    layers
   ensure(
     data.length().to_uint64() >= needed,
     "writeTexture needs \{needed} bytes for \{request.bytes_per_row} bytes/row, got \{data.length()}",

@@ -17,10 +17,99 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_shader(
 
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn shader_compilation_info(
-  _self,
-  _handle,
+  self,
+  handle,
 ) {
-  []
+  self.compilation_infos.get(handle).unwrap_or([])
+}
+
+///|
+extern "js" fn js_comp_msg_type_code(m : @JsRuntime.Any) -> Int32 =
+  #| (m) => {
+  #|   const t = m && m.type ? String(m.type) : 'error';
+  #|   if (t === 'warning') return 1;
+  #|   if (t === 'info') return 2;
+  #|   return 0;
+  #| }
+
+///|
+extern "js" fn js_comp_msg_str(m : @JsRuntime.Any) -> String =
+  #| (m) => (m && typeof m.message === 'string') ? m.message : ''
+
+///|
+extern "js" fn js_comp_msg_num(m : @JsRuntime.Any, k : String) -> Double =
+  #| (m, k) => (m && typeof m[k] === 'number' && Number.isFinite(m[k])) ? m[k] : 0
+
+///|
+extern "js" fn js_comp_messages(info : @JsRuntime.Any) -> @JsRuntime.Any =
+  #| (info) => (info && info.messages) ? info.messages : []
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn shader_compilation_info_begin(
+  self,
+  id,
+  handle,
+) {
+  guard self.shaders.get(handle) is Some(sm) else {
+    self.comp_reads.set(id, Some([]))
+    return
+  }
+  self.comp_reads.set(id, None)
+  let promise = sm.as_any().call_method("getCompilationInfo", []) catch {
+      _ => {
+        self.comp_reads.set(id, Some([]))
+        return
+      }
+    }
+  js_promise_then(
+    promise,
+    fn(info) {
+      let arr = js_comp_messages(info)
+      let n = js_arr_len(arr)
+      let out : Array[@gpu.CompilationMessage] = []
+      for i = 0; i < n; i = i + 1 {
+        let m = js_arr_get(arr, i)
+        let line_num_raw = js_comp_msg_num(m, "lineNum").to_uint64()
+        let at = fn(v : UInt64) -> UInt64? {
+          if line_num_raw == 0UL {
+            None
+          } else {
+            Some(v)
+          }
+        }
+        out.push({
+          message: js_comp_msg_str(m),
+          type_: match js_comp_msg_type_code(m) {
+            1 => @gpu.CompilationMessageType::Warning
+            2 => @gpu.CompilationMessageType::Info
+            _ => @gpu.CompilationMessageType::Error
+          },
+          line_num: at(line_num_raw),
+          line_pos: at(js_comp_msg_num(m, "linePos").to_uint64()),
+          offset: at(js_comp_msg_num(m, "offset").to_uint64()),
+          length: at(js_comp_msg_num(m, "length").to_uint64()),
+        })
+      }
+      self.compilation_infos.set(handle, out)
+      self.comp_reads.set(id, Some(out))
+    },
+    fn(_) { self.comp_reads.set(id, Some([])) },
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn shader_compilation_info_poll(
+  self,
+  id,
+) {
+  match self.comp_reads.get(id) {
+    Some(Some(msgs)) => {
+      let _ = self.comp_reads.remove(id)
+      Some(msgs)
+    }
+    Some(None) => None
+    None => Some([])
+  }
 }
 
 ///|
@@ -354,6 +443,23 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_render_pipeline(
 }
 
 ///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn render_pipeline_bind_group_layout(
+  self,
+  pipeline,
+  index,
+  layout_handle,
+) {
+  let p = match self.render_pipelines.get(pipeline) {
+    Some(rp) => rp
+    None => raise @gpu.GpuError::GpuError("unknown render pipeline \{pipeline}")
+  }
+  let raw = p.as_any().call_method("getBindGroupLayout", [js_u32(index)]) catch {
+      e => raise js_err(e)
+    }
+  self.bind_group_layouts.set(layout_handle, @JsRuntime.identity(raw))
+}
+
+///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_compute_pipeline(
   self,
   handle,
@@ -382,6 +488,24 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_compute_pipeline(
     e => raise js_err(e)
   }
   self.compute_pipelines.set(handle, cp)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn compute_pipeline_bind_group_layout(
+  self,
+  pipeline,
+  index,
+  layout_handle,
+) {
+  let p = match self.compute_pipelines.get(pipeline) {
+    Some(cp) => cp
+    None =>
+      raise @gpu.GpuError::GpuError("unknown compute pipeline \{pipeline}")
+  }
+  let raw = p.as_any().call_method("getBindGroupLayout", [js_u32(index)]) catch {
+      e => raise js_err(e)
+    }
+  self.bind_group_layouts.set(layout_handle, @JsRuntime.identity(raw))
 }
 
 ///|
@@ -440,9 +564,17 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
   offset,
   size,
 ) {
+  if size == 0UL {
+    self.maps.set(id, { staging: None, status: @gpu.MapReadStatus::Ready(b""), })
+    return
+  }
   let src = self.lookup_buffer(buffer)
+  let aligned_offset = offset & 0xFFFF_FFFF_FFFF_FFFCUL
+  let lead = (offset - aligned_offset).to_int()
+  let aligned_size = (offset - aligned_offset + size + 3UL) &
+    0xFFFF_FFFF_FFFF_FFFCUL
   let staging = self.device.create_buffer(
-    size=size.to_double(),
+    size=aligned_size.to_double(),
     usage=@WebGPU.BUFFER_USAGE_MAP_READ | @WebGPU.BUFFER_USAGE_COPY_DST,
   ) catch {
     e => raise js_err(e)
@@ -450,10 +582,10 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
   let enc = self.device.create_command_encoder() catch { e => raise js_err(e) }
   enc.copy_buffer_to_buffer_double(
     src,
-    offset.to_double(),
+    aligned_offset.to_double(),
     staging,
     0.0,
-    size=size.to_double(),
+    size=aligned_size.to_double(),
   ) catch {
     e => raise js_err(e)
   }
@@ -461,17 +593,21 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
   self.queue.submit_one(cb) catch {
     e => raise js_err(e)
   }
-  let slot : WebMapSlot = { staging, status: @gpu.MapReadStatus::Pending, }
+  let slot : WebMapSlot = {
+    staging: Some(staging),
+    status: @gpu.MapReadStatus::Pending,
+  }
   self.maps.set(id, slot)
   let promise = staging
     .as_any()
     .call_method("mapAsync", [
       @JsRuntime.any(@WebGPU.MAP_MODE_READ),
       @JsRuntime.any(0.0),
-      @JsRuntime.any(size.to_double()),
+      @JsRuntime.any(aligned_size.to_double()),
     ]) catch {
       e => raise js_err(e)
     }
+  let req_len = size.to_int()
   js_promise_then(
     promise,
     fn(_) {
@@ -480,9 +616,9 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
           .as_any()
           .call_method("getMappedRange", [
             @JsRuntime.any(0.0),
-            @JsRuntime.any(size.to_double()),
+            @JsRuntime.any(aligned_size.to_double()),
           ])
-        js_arraybuffer_to_bytes(ab)
+        js_arraybuffer_slice_to_bytes(ab, lead, req_len)
       } catch {
         _ => {
           slot.status = @gpu.MapReadStatus::Failed
@@ -492,15 +628,29 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
       staging.unmap() catch {
         _ => ()
       }
+      staging.destroy() catch {
+        _ => ()
+      }
+      slot.staging = None
       slot.status = @gpu.MapReadStatus::Ready(bytes)
     },
-    fn(_) { slot.status = @gpu.MapReadStatus::Failed },
+    fn(_) {
+      staging.destroy() catch {
+        _ => ()
+      }
+      slot.staging = None
+      slot.status = @gpu.MapReadStatus::Failed
+    },
   )
 }
 
 ///|
-extern "js" fn js_arraybuffer_to_bytes(ab : @JsRuntime.Any) -> Bytes =
-  #| (ab) => new Uint8Array(ab.slice(0))
+extern "js" fn js_arraybuffer_slice_to_bytes(
+  ab : @JsRuntime.Any,
+  start : Int32,
+  len : Int32,
+) -> Bytes =
+  #| (ab, s, len) => new Uint8Array(ab.slice(s, s + len))
 
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_poll(self, id) {
@@ -514,9 +664,11 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_poll(self, id) {
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_cancel(self, id) {
   match self.maps.get(id) {
     Some(slot) => {
-      slot.staging.destroy() catch {
-        _ => ()
+      match slot.staging {
+        Some(st) => st.destroy() catch { _ => () }
+        None => ()
       }
+      slot.staging = None
       let _ = self.maps.remove(id)
     }
     None => ()
@@ -637,20 +789,225 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn write_texture(
   let origin = js_new_obj()
   js_set_u32(origin, "x", desc.x)
   js_set_u32(origin, "y", desc.y)
-  js_set_u32(origin, "z", 0U)
+  js_set_u32(origin, "z", desc.z)
   js_set(dst, "origin", origin)
   let layout = js_new_obj()
   js_set_u32(layout, "bytesPerRow", desc.bytes_per_row)
   js_set_u32(layout, "rowsPerImage", desc.height)
+  let layers = if desc.depth_or_array_layers == 0U {
+    1U
+  } else {
+    desc.depth_or_array_layers
+  }
   let size = js_new_obj()
   js_set_u32(size, "width", desc.width)
   js_set_u32(size, "height", desc.height)
-  js_set_u32(size, "depthOrArrayLayers", 1U)
+  js_set_u32(size, "depthOrArrayLayers", layers)
   let _ = self.queue
     .as_any()
     .call_method("writeTexture", [dst, view, layout, size]) catch {
       e => raise js_err(e)
     }
+}
+
+///|
+fn js_tex_bpp(fmt : @gpu.TextureFormat) -> UInt32 {
+  match fmt {
+    RGBA16Float => 8U
+    _ => 4U
+  }
+}
+
+///|
+fn js_f16_to_u8(lo : Byte, hi : Byte) -> Byte {
+  let bits = lo.to_uint() | (hi.to_uint() << 8)
+  let sign = (bits >> 15) & 1U
+  if sign != 0U {
+    return b'\x00'
+  }
+  let exp = ((bits >> 10) & 0x1FU).reinterpret_as_int()
+  let frac = (bits & 0x3FFU).to_double()
+  let val = if exp == 0 {
+    frac / 1024.0 * 0.00006103515625
+  } else if exp == 31 {
+    1.0
+  } else {
+    let mant = 1.0 + frac / 1024.0
+    let shift = exp - 15
+    if shift >= 0 {
+      mant * (1 << shift).to_double()
+    } else {
+      mant / (1 << -shift).to_double()
+    }
+  }
+  let clamped = if val < 0.0 { 0.0 } else if val > 1.0 { 1.0 } else { val }
+  (clamped * 255.0 + 0.5).to_int().to_byte()
+}
+
+///|
+fn js_convert_rows_to_rgba8(
+  raw : Bytes,
+  fmt : @gpu.TextureFormat,
+  width : UInt32,
+  height : UInt32,
+  pitch : UInt32,
+  alpha_opaque : Bool,
+) -> Bytes {
+  let w = width.reinterpret_as_int()
+  let h = height.reinterpret_as_int()
+  let p = pitch.reinterpret_as_int()
+  let out = FixedArray::make(w * h * 4, b'\x00')
+  match fmt {
+    BGRA8Unorm | BGRA8UnormSrgb =>
+      for row = 0; row < h; row = row + 1 {
+        let src_row = row * p
+        let dst_row = row * w * 4
+        for col = 0; col < w; col = col + 1 {
+          let s = src_row + col * 4
+          let d = dst_row + col * 4
+          out[d] = raw[s + 2]
+          out[d + 1] = raw[s + 1]
+          out[d + 2] = raw[s]
+          out[d + 3] = if alpha_opaque { b'\xff' } else { raw[s + 3] }
+        }
+      }
+    RGBA16Float =>
+      for row = 0; row < h; row = row + 1 {
+        let src_row = row * p
+        let dst_row = row * w * 4
+        for col = 0; col < w; col = col + 1 {
+          let s = src_row + col * 8
+          let d = dst_row + col * 4
+          out[d] = js_f16_to_u8(raw[s], raw[s + 1])
+          out[d + 1] = js_f16_to_u8(raw[s + 2], raw[s + 3])
+          out[d + 2] = js_f16_to_u8(raw[s + 4], raw[s + 5])
+          out[d + 3] = if alpha_opaque {
+            b'\xff'
+          } else {
+            js_f16_to_u8(raw[s + 6], raw[s + 7])
+          }
+        }
+      }
+    _ =>
+      for row = 0; row < h; row = row + 1 {
+        let src_row = row * p
+        let dst_row = row * w * 4
+        for col = 0; col < w; col = col + 1 {
+          let s = src_row + col * 4
+          let d = dst_row + col * 4
+          out[d] = raw[s]
+          out[d + 1] = raw[s + 1]
+          out[d + 2] = raw[s + 2]
+          out[d + 3] = if alpha_opaque { b'\xff' } else { raw[s + 3] }
+        }
+      }
+  }
+  Bytes::from_array(out[:])
+}
+
+///|
+fn WebGpuExecutor::read_tex_rgba8_async_slot(
+  self : WebGpuExecutor,
+  id : UInt32,
+  tex : @WebGPU.GPUTexture,
+  fmt : @gpu.TextureFormat,
+  mip_level : UInt32,
+  array_layer : UInt32,
+  width : UInt32,
+  height : UInt32,
+  alpha_opaque : Bool,
+) -> Unit raise @gpu.GpuError {
+  if width == 0U || height == 0U {
+    self.maps.set(id, { staging: None, status: @gpu.MapReadStatus::Ready(b""), })
+    return
+  }
+  let bpp = js_tex_bpp(fmt)
+  let pitch = (width * bpp + 255U) / 256U * 256U
+  let total_size = pitch.to_uint64() * height.to_uint64()
+  let staging = self.device.create_buffer(
+    size=total_size.to_double(),
+    usage=@WebGPU.BUFFER_USAGE_MAP_READ | @WebGPU.BUFFER_USAGE_COPY_DST,
+  ) catch {
+    e => raise js_err(e)
+  }
+  let enc = self.device.create_command_encoder() catch { e => raise js_err(e) }
+  let src = js_new_obj()
+  js_set(src, "texture", tex.as_any())
+  js_set_u32(src, "mipLevel", mip_level)
+  let orig = js_new_obj()
+  js_set_u32(orig, "x", 0U)
+  js_set_u32(orig, "y", 0U)
+  js_set_u32(orig, "z", array_layer)
+  js_set(src, "origin", orig)
+  js_set_str(src, "aspect", "all")
+  let dst = js_new_obj()
+  js_set(dst, "buffer", staging.as_any())
+  js_set_f64(dst, "offset", 0.0)
+  js_set_u32(dst, "bytesPerRow", pitch)
+  js_set_u32(dst, "rowsPerImage", height)
+  let ext = js_new_obj()
+  js_set_u32(ext, "width", width)
+  js_set_u32(ext, "height", height)
+  js_set_u32(ext, "depthOrArrayLayers", 1U)
+  let _ = enc.as_any().call_method("copyTextureToBuffer", [src, dst, ext]) catch {
+      e => raise js_err(e)
+    }
+  let cb = enc.finish() catch { e => raise js_err(e) }
+  self.queue.submit_one(cb) catch {
+    e => raise js_err(e)
+  }
+  let slot : WebMapSlot = {
+    staging: Some(staging),
+    status: @gpu.MapReadStatus::Pending,
+  }
+  self.maps.set(id, slot)
+  let promise = staging
+    .as_any()
+    .call_method("mapAsync", [
+      @JsRuntime.any(@WebGPU.MAP_MODE_READ),
+      @JsRuntime.any(0.0),
+      @JsRuntime.any(total_size.to_double()),
+    ]) catch {
+      e => raise js_err(e)
+    }
+  let byte_len = total_size.to_int()
+  js_promise_then(
+    promise,
+    fn(_) {
+      let raw = try {
+        let ab = staging
+          .as_any()
+          .call_method("getMappedRange", [
+            @JsRuntime.any(0.0),
+            @JsRuntime.any(total_size.to_double()),
+          ])
+        js_arraybuffer_slice_to_bytes(ab, 0, byte_len)
+      } catch {
+        _ => {
+          slot.status = @gpu.MapReadStatus::Failed
+          return
+        }
+      }
+      staging.unmap() catch {
+        _ => ()
+      }
+      staging.destroy() catch {
+        _ => ()
+      }
+      slot.staging = None
+      let rgba = js_convert_rows_to_rgba8(
+        raw, fmt, width, height, pitch, alpha_opaque,
+      )
+      slot.status = @gpu.MapReadStatus::Ready(rgba)
+    },
+    fn(_) {
+      staging.destroy() catch {
+        _ => ()
+      }
+      slot.staging = None
+      slot.status = @gpu.MapReadStatus::Failed
+    },
+  )
 }
 
 ///|
@@ -662,6 +1019,25 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn read_texture_rgba8(
 ) {
   raise @gpu.GpuError::GpuError(
     "synchronous read_texture_rgba8 unsupported on browser WebGPU",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn read_texture_rgba8_begin(
+  self,
+  id,
+  texture,
+  mip_level,
+  array_layer,
+  width,
+  height,
+) {
+  let tex = self.lookup_texture(texture)
+  let fmt = self.texture_formats
+    .get(texture)
+    .unwrap_or(@gpu.TextureFormat::RGBA8Unorm)
+  self.read_tex_rgba8_async_slot(
+    id, tex, fmt, mip_level, array_layer, width, height, false,
   )
 }
 
@@ -707,4 +1083,20 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn create_query_set(
     e => raise js_err(e)
   }
   self.query_sets.set(handle, qs)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn destroy_query_set(
+  self,
+  handle,
+) {
+  match self.query_sets.get(handle) {
+    Some(qs) => {
+      let _ = qs.as_any().call_method("destroy", []) catch {
+          _ => @JsRuntime.undefined()
+        }
+      let _ = self.query_sets.remove(handle)
+    }
+    None => ()
+  }
 }

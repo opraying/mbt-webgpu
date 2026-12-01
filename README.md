@@ -31,6 +31,13 @@ buf.write(data)
 ./scripts/webgpu-build.sh test
 ./scripts/webgpu-build.sh test --release
 ./scripts/ci.sh
+
+# Real-GPU multi-platform E2E (16 W3C conformance suites, native + JS):
+./scripts/test-platform-e2e.sh --macos
+./scripts/test-platform-e2e.sh --ios-sim
+./scripts/test-platform-e2e.sh --linux-docker
+./scripts/test-platform-e2e.sh --android
+WEBGPU_WIN_SSH=user@windows-host ./scripts/test-platform-e2e.sh --windows
 ```
 
 See [BUILD.md](BUILD.md) for `wgpu-native` kit resolution (`WGPU_NATIVE_DIR`, `vendor/wgpu-native/<target>`, and prebuild hook details).

@@ -8,13 +8,17 @@ pub struct WgpuRuntime {
 
 ///|
 /// Creates the instance, adapter, device and queue. Fails when the platform
-/// has no adapter or device.
-pub fn[H : @gpu.GpuSurfaceHost] WgpuRuntime::new(host : H) -> WgpuRuntime raise {
-  let executor = WgpuExecutor::new(host=host as &@gpu.GpuSurfaceHost)
+/// has no adapter or device. Optional `backend` pins a specific native backend
+/// (`"metal"`, `"vulkan"`, `"dx12"`, `"gl"`).
+pub fn[H : @gpu.GpuSurfaceHost] WgpuRuntime::new(
+  host : H,
+  backend? : String,
+) -> WgpuRuntime raise {
+  let executor = WgpuExecutor::new(host=host as &@gpu.GpuSurfaceHost, backend?)
   let state = @gpu.GpuState::new()
-  // A Metal layer takes bgra8unorm, not rgba8unorm: a canvas in the preferred
-  // format renders straight into the surface.
-  if executor.facts.backend == "metal" {
+  // Metal and DX12 layers/swapchains prefer bgra8unorm: a canvas in the
+  // preferred format renders straight into the surface.
+  if executor.facts.backend == "metal" || executor.facts.backend == "dx12" {
     state.set_canvas_format(BGRA8Unorm)
   }
   { state, executor, }
@@ -183,7 +187,6 @@ fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
   }
   self.compute_pipelines.clear()
   for _, set in self.query_sets {
-    set.destroy()
     set.release()
   }
   self.query_sets.clear()

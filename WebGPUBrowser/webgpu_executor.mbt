@@ -6,6 +6,7 @@ priv struct WebRegionSlot {
   texture : @WebGPU.GPUTexture?
   context : @WebGPU.GPUCanvasContext?
   format : @gpu.TextureFormat
+  alpha_opaque : Bool
 }
 
 ///|
@@ -17,9 +18,48 @@ priv struct WebRecording {
 
 ///|
 priv struct WebMapSlot {
-  staging : @WebGPU.GPUBuffer
+  mut staging : @WebGPU.GPUBuffer?
   mut status : @gpu.MapReadStatus
 }
+
+///|
+extern "js" fn js_wait_tick(on_done : () -> Unit) -> Unit =
+  #| (cb) => {
+  #|   if (typeof setTimeout === 'function') setTimeout(cb, 1);
+  #|   else Promise.resolve().then(cb);
+  #| }
+
+///|
+extern "js" fn js_promise_all_3(
+  p1 : @JsRuntime.Any,
+  p2 : @JsRuntime.Any,
+  p3 : @JsRuntime.Any,
+  on_ok : (@JsRuntime.Any) -> Unit,
+  on_err : (@JsRuntime.Any) -> Unit,
+) -> Unit =
+  #| (p1, p2, p3, ok, err) => {
+  #|   Promise.all([
+  #|     Promise.resolve(p1).catch(() => null),
+  #|     Promise.resolve(p2).catch(() => null),
+  #|     Promise.resolve(p3).catch(() => null),
+  #|   ]).then(ok, err);
+  #| }
+
+///|
+extern "js" fn js_arr_len(arr : @JsRuntime.Any) -> Int32 =
+  #| (a) => (a && typeof a.length === 'number') ? (a.length | 0) : 0
+
+///|
+extern "js" fn js_arr_get(arr : @JsRuntime.Any, idx : Int32) -> @JsRuntime.Any =
+  #| (a, i) => a[i]
+
+///|
+extern "js" fn js_limit_f64(
+  lim : @JsRuntime.Any,
+  key : String,
+  fallback : Double,
+) -> Double =
+  #| (lim, k, fb) => (lim && typeof lim[k] === 'number' && Number.isFinite(lim[k])) ? lim[k] : fb
 
 ///|
 extern "js" fn js_promise_then(
@@ -54,6 +94,9 @@ pub struct WebGpuExecutor {
   priv encoders : Map[UInt32, WebRecording]
   command_buffers : Map[UInt32, @WebGPU.GPUCommandBuffer]
   priv maps : Map[UInt32, WebMapSlot]
+  priv scope_reads : Map[UInt32, Array[@gpu.GpuErrorReport]?]
+  priv comp_reads : Map[UInt32, Array[@gpu.CompilationMessage]?]
+  priv compilation_infos : Map[UInt32, Array[@gpu.CompilationMessage]]
   uncaptured : Array[@gpu.GpuErrorReport]
   mut error_scope_depth : Int32
   pending_scope_errors : Array[@gpu.GpuErrorReport]
@@ -136,12 +179,16 @@ fn extract_device_facts(device : @WebGPU.GPUDevice) -> @gpu.DeviceFacts {
     max_uniform_buffers_per_shader_stage: lim
     .max_uniform_buffers_per_shader_stage()
     .reinterpret_as_uint(),
-    max_uniform_buffer_binding_size: lim
-    .max_uniform_buffer_binding_size()
-    .to_uint64(),
-    max_storage_buffer_binding_size: lim
-    .max_storage_buffer_binding_size()
-    .to_uint64(),
+    max_uniform_buffer_binding_size: js_limit_f64(
+      lim.as_any(),
+      "maxUniformBufferBindingSize",
+      @gpu.GpuLimits::default().max_uniform_buffer_binding_size.to_double(),
+    ).to_uint64(),
+    max_storage_buffer_binding_size: js_limit_f64(
+      lim.as_any(),
+      "maxStorageBufferBindingSize",
+      @gpu.GpuLimits::default().max_storage_buffer_binding_size.to_double(),
+    ).to_uint64(),
     min_uniform_buffer_offset_alignment: lim
     .min_uniform_buffer_offset_alignment()
     .reinterpret_as_uint(),
@@ -149,7 +196,11 @@ fn extract_device_facts(device : @WebGPU.GPUDevice) -> @gpu.DeviceFacts {
     .min_storage_buffer_offset_alignment()
     .reinterpret_as_uint(),
     max_vertex_buffers: lim.max_vertex_buffers().reinterpret_as_uint(),
-    max_buffer_size: lim.max_buffer_size().to_uint64(),
+    max_buffer_size: js_limit_f64(
+      lim.as_any(),
+      "maxBufferSize",
+      @gpu.GpuLimits::default().max_buffer_size.to_double(),
+    ).to_uint64(),
     max_vertex_attributes: lim.max_vertex_attributes().reinterpret_as_uint(),
     max_vertex_buffer_array_stride: lim
     .max_vertex_buffer_array_stride()
@@ -241,6 +292,9 @@ pub fn WebGpuExecutor::new(device : @WebGPU.GPUDevice) -> WebGpuExecutor {
     encoders: Map([]),
     command_buffers: Map([]),
     maps: Map([]),
+    scope_reads: Map([]),
+    comp_reads: Map([]),
+    compilation_infos: Map([]),
     uncaptured: [],
     error_scope_depth: 0,
     pending_scope_errors: [],
@@ -319,9 +373,20 @@ extern "js" fn js_request_webgpu_device(
   #|     onErr("navigator.gpu unavailable");
   #|     return;
   #|   }
+  #|   const want = [
+  #|     "depth32float-stencil8",
+  #|     "rg11b10ufloat-renderable",
+  #|     "float32-filterable",
+  #|     "indirect-first-instance",
+  #|     "bgra8unorm-storage",
+  #|   ];
   #|   navigator.gpu.requestAdapter().then((adapter) => {
   #|     if (!adapter) { onErr("requestAdapter returned null"); return; }
-  #|     return adapter.requestDevice().then((dev) => {
+  #|     const requiredFeatures = want.filter((f) => adapter.features && adapter.features.has(f));
+  #|     const req = requiredFeatures.length > 0
+  #|       ? adapter.requestDevice({ requiredFeatures }).catch(() => adapter.requestDevice())
+  #|       : adapter.requestDevice();
+  #|     return req.then((dev) => {
   #|       if (!dev) onErr("requestDevice returned null");
   #|       else onDev(dev);
   #|     });
@@ -483,11 +548,70 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn end_error_scope(self) {
 }
 
 ///|
-pub impl @gpu.GpuExecutor for WebGpuExecutor with fn poll(self) {
-  for err in self.pending_scope_errors {
-    self.uncaptured.push(err)
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn pop_error_scope_begin(
+  self,
+  id,
+) {
+  if self.error_scope_depth <= 0 {
+    self.scope_reads.set(id, Some([]))
+    return
   }
-  self.pending_scope_errors.clear()
+  self.error_scope_depth -= 1
+  self.scope_reads.set(id, None)
+  let p1 = self.device.as_any().call_method("popErrorScope", []) catch {
+      _ => @JsRuntime.null()
+    }
+  let p2 = self.device.as_any().call_method("popErrorScope", []) catch {
+      _ => @JsRuntime.null()
+    }
+  let p3 = self.device.as_any().call_method("popErrorScope", []) catch {
+      _ => @JsRuntime.null()
+    }
+  js_promise_all_3(
+    p1,
+    p2,
+    p3,
+    fn(arr) {
+      let out : Array[@gpu.GpuErrorReport] = []
+      let n = js_arr_len(arr)
+      for i = 0; i < n; i = i + 1 {
+        let item = js_arr_get(arr, i)
+        if !js_is_nullish(item) {
+          out.push({
+            kind: gpu_error_kind_from_js(item),
+            message: js_gpu_error_message(item),
+          })
+        }
+      }
+      self.scope_reads.set(id, Some(out))
+    },
+    fn(_) { self.scope_reads.set(id, Some([])) },
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn pop_error_scope_poll(
+  self,
+  id,
+) {
+  match self.scope_reads.get(id) {
+    Some(Some(errs)) => {
+      let _ = self.scope_reads.remove(id)
+      Some(errs)
+    }
+    Some(None) => None
+    None => Some([])
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn poll(_self) {
+  ()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn wait_async(_self, on_done) {
+  js_wait_tick(on_done)
 }
 
 ///|
@@ -567,6 +691,7 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_allocate(
     texture: tex_opt,
     context: ctx_opt,
     format: desc.format,
+    alpha_opaque: desc.alpha_opaque,
   })
 }
 
@@ -653,6 +778,38 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn read_region_rgba8(
 ) {
   raise @gpu.GpuError::GpuError(
     "synchronous read_region_rgba8 unsupported on browser WebGPU",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn read_region_rgba8_begin(
+  self,
+  id,
+  region,
+  width,
+  height,
+) {
+  let slot = match self.regions.get(region) {
+    Some(s) => s
+    None => raise @gpu.GpuError::GpuError("unknown region \{region}")
+  }
+  let tex = match slot.texture {
+    Some(t) => t
+    None =>
+      match slot.context {
+        Some(ctx) => ctx.get_current_texture() catch { e => raise js_err(e) }
+        None => raise @gpu.GpuError::GpuError("region \{region} has no texture")
+      }
+  }
+  self.read_tex_rgba8_async_slot(
+    id,
+    tex,
+    slot.format,
+    0U,
+    0U,
+    width,
+    height,
+    slot.alpha_opaque,
   )
 }
 

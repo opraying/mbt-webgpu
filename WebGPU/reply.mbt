@@ -200,6 +200,6 @@ fn rgba_readback(width : UInt32, height : UInt32, rgba : Bytes) -> Bytes {
   let out = @buffer.Buffer(capacity=8 + rgba.length())
   out.write_uint_le(width)
   out.write_uint_le(height)
-  out.write_bytes(rgba)
+  out.write_bytesview(rgba[:])
   out.to_bytes()
 }

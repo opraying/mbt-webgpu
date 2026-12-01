@@ -1,0 +1,11 @@
+import {
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/webgpu/WebGPUNative" @native,
+  "opraying/webgpu_conformance" @conf,
+}
+
+supported_targets = "native"
+
+options(
+  is_main: true,
+)

@@ -394,8 +394,11 @@ test "texture copies read the nested origin webgpu.ts sends" {
         texture=3,
         mip_level=0,
         origin=(2, 3),
+        origin_z=0,
         width=4,
         height=4,
+        depth_or_array_layers=1,
+        aspect=All,
       ),
     ),
   )
@@ -508,9 +511,11 @@ test "small ops decode their fields and defaults" {
       mip_level: 0,
       x: 0,
       y: 0,
+      z: 0,
       bytes_per_row: 16,
       width: 4,
       height: 4,
+      depth_or_array_layers: 1,
     }),
   )
   assert_eq(

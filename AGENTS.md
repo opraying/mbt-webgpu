@@ -1,6 +1,6 @@
 # webgpu (`mbt-webgpu`)
 
-Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`, `0.1.1`): `WebGPU` (`native+js`, zero FFI), `WebGPUWgpuFfi` + `WebGPUNative` (`native` over `wgpu-native`), and `WebGPUBrowser` (`js` over `opraying/js/WebGPU`).
+Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`, `0.4.0`): `WebGPU` (`native+js`, zero FFI), `WebGPUWgpuFfi` + `WebGPUNative` (`native` over `wgpu-native`), and `WebGPUBrowser` (`js` over `opraying/js/WebGPU`).
 
 ## Layout
 
@@ -11,7 +11,8 @@ Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`, `
 | `WebGPUNative/` | `WgpuExecutor` and `WgpuRuntime` mapping neutral `GpuSurfaceSource` to Metal / Vulkan / D3D12 / Readback (`supported_targets = "native"`). |
 | `WebGPUBrowser/` | `WebGpuExecutor` over browser `navigator.gpu` (`opraying/js@0.2.0`, `supported_targets = "js"`). |
 | `examples/` | Runnable sample applications (`examples/hello`). |
-| `scripts/` | `webgpu-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `api-snapshot.sh`, `check-mbt-idioms.mjs`. |
+| `tests/` | Isolated multi-platform real-GPU E2E suites (`conformance`, `js_e2e_client`, `apple_e2e`, `linux_e2e`, `win32_e2e`, `android_e2e`) excluded from published SDK archives. |
+| `scripts/` | `webgpu-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `test-platform-e2e.sh`, `api-snapshot.sh`, `check-mbt-idioms.mjs`. |
 
 ## Invariants
 

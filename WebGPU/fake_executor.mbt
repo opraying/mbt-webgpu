@@ -25,6 +25,8 @@ pub struct FakeExecutor {
   mut map_ready : Bool
   /// Errors the next op's error scope reports (then cleared).
   scope_errors : Array[GpuErrorReport]
+  pending_scope_reads : Map[UInt32, Array[GpuErrorReport]]
+  pending_comp_reads : Map[UInt32, Array[CompilationMessage]]
   uncaptured : Array[GpuErrorReport]
   mut completed : UInt64
   mut last_submitted : UInt64
@@ -69,6 +71,8 @@ pub fn FakeExecutor::new(features~ : Array[String] = []) -> FakeExecutor {
     maps: {},
     map_ready: true,
     scope_errors: [],
+    pending_scope_reads: {},
+    pending_comp_reads: {},
     uncaptured: [],
     completed: 0,
     last_submitted: 0,
@@ -125,9 +129,33 @@ pub impl GpuExecutor for FakeExecutor with fn end_error_scope(self) {
 }
 
 ///|
+pub impl GpuExecutor for FakeExecutor with fn pop_error_scope_begin(self, id) {
+  let caught = self.scope_errors.copy()
+  self.scope_errors.clear()
+  self.pending_scope_reads[id] = caught
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn pop_error_scope_poll(self, id) {
+  match self.pending_scope_reads.get(id) {
+    Some(errs) => {
+      self.pending_scope_reads.remove(id)
+      Some(errs)
+    }
+    None => Some([])
+  }
+}
+
+///|
 /// The fake GPU finishes everything it was handed on the next poll.
 pub impl GpuExecutor for FakeExecutor with fn poll(self) {
   self.completed = self.last_submitted
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn wait_async(self, on_done) {
+  self.completed = self.last_submitted
+  on_done()
 }
 
 ///|
@@ -179,6 +207,21 @@ pub impl GpuExecutor for FakeExecutor with fn read_region_rgba8(
 }
 
 ///|
+pub impl GpuExecutor for FakeExecutor with fn read_region_rgba8_begin(
+  self,
+  id,
+  region,
+  width,
+  height,
+) {
+  self.log("read_region_rgba8_begin \{id} region=\{region}")
+  self.maps[id] = Bytes::make(
+    (width * height * 4).reinterpret_as_int(),
+    b'\x7f',
+  )
+}
+
+///|
 pub impl GpuExecutor for FakeExecutor with fn read_region_pixel(
   self,
   region,
@@ -206,6 +249,31 @@ pub impl GpuExecutor for FakeExecutor with fn shader_compilation_info(
   handle,
 ) {
   self.compilation_messages.get(handle).unwrap_or([])
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn shader_compilation_info_begin(
+  self,
+  id,
+  handle,
+) {
+  self.pending_comp_reads[id] = self.compilation_messages
+    .get(handle)
+    .unwrap_or([])
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn shader_compilation_info_poll(
+  self,
+  id,
+) {
+  match self.pending_comp_reads.get(id) {
+    Some(msgs) => {
+      self.pending_comp_reads.remove(id)
+      Some(msgs)
+    }
+    None => Some([])
+  }
 }
 
 ///|
@@ -252,6 +320,19 @@ pub impl GpuExecutor for FakeExecutor with fn create_render_pipeline(
 }
 
 ///|
+pub impl GpuExecutor for FakeExecutor with fn render_pipeline_bind_group_layout(
+  self,
+  pipeline,
+  index,
+  layout_handle,
+) {
+  self.log(
+    "render_pipeline_bind_group_layout \{pipeline}[\{index}] -> \{layout_handle}",
+  )
+  self.bind_group_layouts[layout_handle] = { label: None, entries: [], }
+}
+
+///|
 pub impl GpuExecutor for FakeExecutor with fn create_compute_pipeline(
   self,
   handle,
@@ -259,6 +340,19 @@ pub impl GpuExecutor for FakeExecutor with fn create_compute_pipeline(
 ) {
   self.log("create_compute_pipeline \{handle} entry=\{desc.entry_point}")
   self.compute_pipelines[handle] = desc
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn compute_pipeline_bind_group_layout(
+  self,
+  pipeline,
+  index,
+  layout_handle,
+) {
+  self.log(
+    "compute_pipeline_bind_group_layout \{pipeline}[\{index}] -> \{layout_handle}",
+  )
+  self.bind_group_layouts[layout_handle] = { label: None, entries: [], }
 }
 
 ///|
@@ -385,6 +479,23 @@ pub impl GpuExecutor for FakeExecutor with fn read_texture_rgba8(
 }
 
 ///|
+pub impl GpuExecutor for FakeExecutor with fn read_texture_rgba8_begin(
+  self,
+  id,
+  texture,
+  _mip_level,
+  _array_layer,
+  width,
+  height,
+) {
+  self.log("read_texture_rgba8_begin \{id} texture=\{texture}")
+  self.maps[id] = Bytes::make(
+    (width * height * 4).reinterpret_as_int(),
+    b'\x00',
+  )
+}
+
+///|
 pub impl GpuExecutor for FakeExecutor with fn create_sampler(self, handle, desc) {
   self.log("create_sampler \{handle}")
   self.samplers[handle] = desc
@@ -397,6 +508,11 @@ pub impl GpuExecutor for FakeExecutor with fn create_query_set(
   desc,
 ) {
   self.log("create_query_set \{handle} count=\{desc.count}")
+}
+
+///|
+pub impl GpuExecutor for FakeExecutor with fn destroy_query_set(self, handle) {
+  self.log("destroy_query_set \{handle}")
 }
 
 ///|

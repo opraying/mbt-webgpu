@@ -1,0 +1,6 @@
+members = [
+  "../..",
+  "../conformance",
+  "../../../mbt-objc2",
+  ".",
+]

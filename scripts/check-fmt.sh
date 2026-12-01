@@ -9,7 +9,7 @@ MODE="${1:-check}"
 FILES=()
 while IFS= read -r f; do
   [[ -f "${f}" ]] && FILES+=("${f}")
-done < <(find . -name '*.mbt' ! -name '*.generated.mbt' ! -name '*.gen.mbt' ! -path './_build/*' ! -path './.mooncakes/*' ! -path './_release/*' ! -path './vendor/*' | sort)
+done < <(find . -name '*.mbt' ! -name '*.generated.mbt' ! -name '*.gen.mbt' ! -path '*/_build/*' ! -path '*/.mooncakes/*' ! -path './_release/*' ! -path './vendor/*' | sort)
 
 if [[ ${#FILES[@]} -eq 0 ]]; then
   echo "fmt: 0 files"

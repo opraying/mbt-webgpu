@@ -41,78 +41,165 @@ for excluded in examples bench tests scripts vendor node_modules flake.nix flake
   fi
 done
 
-DEMO="${WORK}/hello-consumer"
-mkdir -p "${DEMO}"
+DEMO_NATIVE="${WORK}/hello-consumer-native"
+DEMO_JS="${WORK}/hello-consumer-js"
+mkdir -p "${DEMO_NATIVE}" "${DEMO_JS}"
 
 cat > "${WORK}/moon.work" <<EOF
 members = [
   "${SDK}",
-  "hello-consumer",
+  "hello-consumer-native",
+  "hello-consumer-js",
 ]
 EOF
 
-cat > "${DEMO}/moon.mod" <<EOF
-name = "demo/hello_consumer"
+cat > "${DEMO_NATIVE}/moon.mod" <<EOF
+name = "demo/hello_consumer_native"
 version = "0.1.0"
 import {
   "opraying/webgpu@${VERSION}",
 }
 preferred_target = "native"
-supported_targets = "native+js"
+supported_targets = "native"
 EOF
 
-cat > "${DEMO}/moon.pkg" <<'EOF'
+cat > "${DEMO_NATIVE}/moon.pkg" <<'EOF'
 import {
   "opraying/webgpu/WebGPU",
+  "opraying/webgpu/WebGPUNative",
 }
 
 pkgtype(kind: "executable")
 
-supported_targets = "native+js"
+supported_targets = "native"
 EOF
 
-cat > "${DEMO}/main.mbt" <<'EOF'
+cat > "${DEMO_NATIVE}/main.mbt" <<'EOF'
 ///|
 fn main {
-  let fake = @WebGPU.FakeExecutor::new()
-  let ctx = @WebGPU.GpuContext::new(fake)
+  let exec = @WebGPUNative.WgpuExecutor::new() catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  defer exec.destroy()
+  let ctx = @WebGPU.GpuContext::new(exec)
   let device = ctx.device()
   let buf = device.create_buffer(
-    size=8UL,
+    size=16UL,
     usage=@WebGPU.BUFFER_USAGE_STORAGE |
       @WebGPU.BUFFER_USAGE_COPY_SRC |
       @WebGPU.BUFFER_USAGE_COPY_DST,
   ) catch {
     @WebGPU.GpuError(msg) => abort(msg)
   }
-  buf.write(b"\x07\x00\x00\x00\x00\x00\x00\x00") catch {
+  buf.write(b"\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") catch {
     @WebGPU.GpuError(msg) => abort(msg)
   }
+  let shader = device.create_shader_module(
+    "@group(0) @binding(0) var<storage, read_write> d: array<u32, 4>; @compute @workgroup_size(1) fn main() { d[0] = d[0] * 6u; }",
+  ) catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  let pipe = device.create_compute_pipeline(shader, entry_point="main") catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  let bgl = pipe.get_bind_group_layout(0U) catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  let bg = device.create_bind_group(bgl, [
+    { binding: 0U, resource: buf.as_binding(), },
+  ]) catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  let enc = device.create_command_encoder() catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  let cp = enc.begin_compute_pass() catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  cp.set_pipeline(pipe) catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  cp.set_bind_group(0U, bg) catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  cp.dispatch_workgroups(1U) catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  cp.end() catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+  let cb = enc.finish() catch { @WebGPU.GpuError(msg) => abort(msg) }
+  ignore(device.submit([cb]))
   let bytes = buf.read() catch { @WebGPU.GpuError(msg) => abort(msg) }
+  if bytes[0].to_int() != 42 {
+    abort("expected GPU compute result 42, got " + bytes[0].to_int().to_string())
+  }
+  buf.destroy()
   println(
-    "mbt-webgpu sdk consumer: ok (" +
+    "mbt-webgpu sdk consumer native: ok (" +
     @WebGPU.version() +
     ", " +
-    bytes[0].to_int().to_string() +
+    ctx.facts().backend +
+    ", 42)",
+  )
+}
+EOF
+
+cat > "${DEMO_JS}/moon.mod" <<EOF
+name = "demo/hello_consumer_js"
+version = "0.1.0"
+import {
+  "opraying/webgpu@${VERSION}",
+}
+preferred_target = "js"
+supported_targets = "js"
+EOF
+
+cat > "${DEMO_JS}/moon.pkg" <<'EOF'
+import {
+  "opraying/webgpu/WebGPU",
+  "opraying/webgpu/WebGPUBrowser",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "js"
+EOF
+
+cat > "${DEMO_JS}/main.mbt" <<'EOF'
+///|
+fn main {
+  let avail = @WebGPUBrowser.WebGpuExecutor::is_webgpu_available()
+  println(
+    "mbt-webgpu sdk consumer js: ok (" +
+    @WebGPU.version() +
+    ", webgpu=" +
+    avail.to_string() +
     ")",
   )
 }
 EOF
 
-EXPECTED="mbt-webgpu sdk consumer: ok (${VERSION}, 7)"
-
-echo "==> native consumer check + run"
-NATIVE_OUT="$(cd "${DEMO}" && moon check . --target native --deny-warn >/dev/null && moon run . --target native)"
-if [[ "${NATIVE_OUT}" != "${EXPECTED}" ]]; then
-  echo "error: native output mismatch: ${NATIVE_OUT}" >&2
-  exit 1
-fi
+echo "==> native consumer check + real GPU run"
+NATIVE_OUT="$(cd "${DEMO_NATIVE}" && moon check . --target native --deny-warn >/dev/null && moon run . --target native)"
+case "${NATIVE_OUT}" in
+  "mbt-webgpu sdk consumer native: ok (${VERSION}, "*", 42)") ;;
+  *)
+    echo "error: native output mismatch: ${NATIVE_OUT}" >&2
+    exit 1
+    ;;
+esac
+echo "    ${NATIVE_OUT}"
 
 echo "==> js consumer check + run"
-JS_OUT="$(cd "${DEMO}" && moon check . --target js --deny-warn >/dev/null && moon run . --target js)"
-if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
-  echo "error: js output mismatch: ${JS_OUT}" >&2
-  exit 1
-fi
+JS_OUT="$(cd "${DEMO_JS}" && moon check . --target js --deny-warn >/dev/null && moon run . --target js)"
+case "${JS_OUT}" in
+  "mbt-webgpu sdk consumer js: ok (${VERSION}, webgpu="*) ;;
+  *)
+    echo "error: js output mismatch: ${JS_OUT}" >&2
+    exit 1
+    ;;
+esac
+echo "    ${JS_OUT}"
 
-echo "mbt-webgpu sdk consumer: ok (native + js)"
+echo "mbt-webgpu sdk consumer: ok (native real GPU + js)"

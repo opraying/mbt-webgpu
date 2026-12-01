@@ -221,10 +221,22 @@ pub fn decode_request(
       let mip_level = u32_or(args, "mipLevel", 0)
       let x = u32_or(args, "x", 0)
       let y = u32_or(args, "y", 0)
+      let z = u32_or(args, "z", 0)
       let bytes_per_row = u32_field(args, "bytesPerRow")
       let width = u32_field(args, "width")
       let height = u32_field(args, "height")
-      WriteTexture({ texture, mip_level, x, y, bytes_per_row, width, height, })
+      let depth_or_array_layers = u32_or(args, "depthOrArrayLayers", 1)
+      WriteTexture({
+        texture,
+        mip_level,
+        x,
+        y,
+        z,
+        bytes_per_row,
+        width,
+        height,
+        depth_or_array_layers,
+      })
     }
     "createQuerySet" => {
       let name = opt_string(args, "type").unwrap_or("timestamp")
@@ -275,8 +287,10 @@ pub fn decode_request(
       let texture = u32_field(args, "texture")
       let mip_level = u32_or(args, "mipLevel", 0)
       let origin = copy_origin(args)
+      let origin_z = u32_or(args, "z", 0)
       let width = u32_field(args, "width")
       let height = u32_field(args, "height")
+      let depth_or_array_layers = u32_or(args, "depthOrArrayLayers", 1)
       Copy(
         encoder~,
         copy=BufferToTexture(
@@ -287,8 +301,11 @@ pub fn decode_request(
           texture~,
           mip_level~,
           origin~,
+          origin_z~,
           width~,
           height~,
+          depth_or_array_layers~,
+          aspect=All,
         ),
       )
     }
@@ -297,8 +314,10 @@ pub fn decode_request(
       let texture = u32_field(args, "texture")
       let mip_level = u32_or(args, "mipLevel", 0)
       let origin = copy_origin(args)
+      let origin_z = u32_or(args, "z", 0)
       let width = u32_field(args, "width")
       let height = u32_field(args, "height")
+      let depth_or_array_layers = u32_or(args, "depthOrArrayLayers", 1)
       let buffer = u32_field(args, "buffer")
       let buffer_offset = u64_or(args, "bufferOffset", 0)
       let bytes_per_row = optional_u32(args, "bytesPerRow")
@@ -309,8 +328,11 @@ pub fn decode_request(
           texture~,
           mip_level~,
           origin~,
+          origin_z~,
           width~,
           height~,
+          depth_or_array_layers~,
+          aspect=All,
           buffer~,
           buffer_offset~,
           bytes_per_row~,
@@ -325,24 +347,31 @@ pub fn decode_request(
       let source_origin = origin_from_json(
         field(args, "sourceOrigin").unwrap_or(Json::null()),
       )
+      let source_origin_z = u32_or(args, "sourceZ", 0)
       let destination = u32_field(args, "destination")
       let destination_mip_level = u32_or(args, "destinationMipLevel", 0)
       let destination_origin = origin_from_json(
         field(args, "destinationOrigin").unwrap_or(Json::null()),
       )
+      let destination_origin_z = u32_or(args, "destinationZ", 0)
       let width = u32_field(args, "width")
       let height = u32_field(args, "height")
+      let depth_or_array_layers = u32_or(args, "depthOrArrayLayers", 1)
       Copy(
         encoder~,
         copy=TextureToTexture(
           source~,
           source_mip_level~,
           source_origin~,
+          source_origin_z~,
           destination~,
           destination_mip_level~,
           destination_origin~,
+          destination_origin_z~,
           width~,
           height~,
+          depth_or_array_layers~,
+          aspect=All,
         ),
       )
     }

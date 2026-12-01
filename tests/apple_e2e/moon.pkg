@@ -1,0 +1,11 @@
+import {
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/webgpu/WebGPUNative" @native,
+  "opraying/webgpu_conformance" @conf,
+  "opraying/objc2/Objc2Runtime",
+  "opraying/objc2/CoreFoundation",
+  "opraying/objc2/QuartzCore",
+  "opraying/objc2/Metal",
+}
+
+supported_targets = "native"

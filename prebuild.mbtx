@@ -231,8 +231,16 @@ fn resolve_vendor_root(root : String, resolved : String) -> String? {
     }
     _ => ()
   }
-  candidates.push(root + "/vendor/wgpu-native/" + resolved)
-  candidates.push(root + "/../../mbt-platforms/deps/wgpu-native/" + resolved)
+  let mut anc = root
+  for _i = 0; _i < 7; _i = _i + 1 {
+    candidates.push(anc + "/vendor/wgpu-native/" + resolved)
+    candidates.push(anc + "/mbt-platforms/deps/wgpu-native/" + resolved)
+    let next = parent_dir(anc)
+    if next == "" || next == anc {
+      break
+    }
+    anc = next
+  }
   for env_key in ["HOME", "USERPROFILE"] {
     match @env.get_env_var(env_key) {
       Some(home) if home.trim().length() > 0 => {

@@ -257,9 +257,11 @@ test "WebGpuExecutor mocked GPUDevice verifies P0/P1 invariants" {
       mip_level: 0U,
       x: 0U,
       y: 0U,
+      z: 0U,
       bytes_per_row: 16U,
       width: 4U,
       height: 1U,
+      depth_or_array_layers: 1U,
     },
     payload[:],
   )

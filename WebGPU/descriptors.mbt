@@ -266,9 +266,11 @@ pub(all) struct WriteTextureRequest {
   mip_level : UInt32
   x : UInt32
   y : UInt32
+  z : UInt32
   bytes_per_row : UInt32
   width : UInt32
   height : UInt32
+  depth_or_array_layers : UInt32
 }
 
 ///|
@@ -360,15 +362,21 @@ pub(all) enum CopyCommand {
     texture~ : UInt32,
     mip_level~ : UInt32,
     origin~ : (UInt32, UInt32),
+    origin_z~ : UInt32,
     width~ : UInt32,
     height~ : UInt32,
+    depth_or_array_layers~ : UInt32,
+    aspect~ : TextureAspect,
   )
   TextureToBuffer(
     texture~ : UInt32,
     mip_level~ : UInt32,
     origin~ : (UInt32, UInt32),
+    origin_z~ : UInt32,
     width~ : UInt32,
     height~ : UInt32,
+    depth_or_array_layers~ : UInt32,
+    aspect~ : TextureAspect,
     buffer~ : UInt32,
     buffer_offset~ : UInt64,
     bytes_per_row~ : UInt32?,
@@ -378,11 +386,15 @@ pub(all) enum CopyCommand {
     source~ : UInt32,
     source_mip_level~ : UInt32,
     source_origin~ : (UInt32, UInt32),
+    source_origin_z~ : UInt32,
     destination~ : UInt32,
     destination_mip_level~ : UInt32,
     destination_origin~ : (UInt32, UInt32),
+    destination_origin_z~ : UInt32,
     width~ : UInt32,
     height~ : UInt32,
+    depth_or_array_layers~ : UInt32,
+    aspect~ : TextureAspect,
   )
   /// `size: None` clears to the end of the buffer.
   ClearBuffer(buffer~ : UInt32, offset~ : UInt64, size~ : UInt64?)

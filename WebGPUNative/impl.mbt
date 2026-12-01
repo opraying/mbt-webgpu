@@ -25,9 +25,39 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn end_error_scope(self) {
 }
 
 ///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn pop_error_scope_begin(
+  self,
+  id,
+) {
+  self.scope_reads[id] = @gpu.GpuExecutor::end_error_scope(self)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn pop_error_scope_poll(
+  self,
+  id,
+) {
+  match self.scope_reads.get(id) {
+    Some(errs) => {
+      self.scope_reads.remove(id)
+      Some(errs)
+    }
+    None => Some([])
+  }
+}
+
+///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn poll(self) {
   let _ = self.device.poll(false)
   self.instance.process_events()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn wait_async(self, on_done) {
+  let _ = self.device.poll(true)
+  self.instance.process_events()
+  let _ = @webgpu.drain_callbacks()
+  on_done()
 }
 
 ///|
@@ -128,6 +158,25 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_region_rgba8(
 }
 
 ///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_region_rgba8_begin(
+  self,
+  id,
+  region,
+  width,
+  height,
+) {
+  let bytes = @gpu.GpuExecutor::read_region_rgba8(self, region, width, height)
+  self.maps[id] = {
+    staging: None,
+    size: bytes.length().to_uint64(),
+    lead: 0UL,
+    len: bytes.length().to_uint64(),
+    state: 1,
+    bytes: Some(bytes),
+  }
+}
+
+///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_region_pixel(
   self,
   region,
@@ -176,6 +225,29 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn shader_compilation_info(
   match cell.val {
     Some(info) => info.messages.map(compilation_message)
     None => []
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn shader_compilation_info_begin(
+  self,
+  id,
+  handle,
+) {
+  self.comp_reads[id] = @gpu.GpuExecutor::shader_compilation_info(self, handle)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn shader_compilation_info_poll(
+  self,
+  id,
+) {
+  match self.comp_reads.get(id) {
+    Some(msgs) => {
+      self.comp_reads.remove(id)
+      Some(msgs)
+    }
+    None => Some([])
   }
 }
 
@@ -305,6 +377,20 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_render_pipeline(
 }
 
 ///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn render_pipeline_bind_group_layout(
+  self,
+  pipeline,
+  index,
+  layout_handle,
+) {
+  let native = lookup(self.render_pipelines, pipeline, "render pipeline")
+  self.bind_group_layouts[layout_handle] = created(
+    native.get_bind_group_layout(index),
+    "RenderPipeline::get_bind_group_layout",
+  )
+}
+
+///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_compute_pipeline(
   self,
   handle,
@@ -327,6 +413,20 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_compute_pipeline(
       ),
     ),
     "create_compute_pipeline",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn compute_pipeline_bind_group_layout(
+  self,
+  pipeline,
+  index,
+  layout_handle,
+) {
+  let native = lookup(self.compute_pipelines, pipeline, "compute pipeline")
+  self.bind_group_layouts[layout_handle] = created(
+    native.get_bind_group_layout(index),
+    "ComputePipeline::get_bind_group_layout",
   )
 }
 
@@ -363,14 +463,26 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_buffer(
 }
 
 ///|
+fn align_copy_range(offset : UInt64, size : UInt64) -> (UInt64, UInt64, UInt64) {
+  let aligned_offset = offset & 0xFFFF_FFFF_FFFF_FFFCUL
+  let lead = offset - aligned_offset
+  let aligned_size = (lead + size + 3UL) & 0xFFFF_FFFF_FFFF_FFFCUL
+  (aligned_offset, lead, aligned_size)
+}
+
+///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_buffer(
   self,
   handle,
   offset,
   size,
 ) {
+  if size == 0UL {
+    return b""
+  }
   let source = lookup(self.buffers, handle, "buffer")
-  let staging = self.staging_buffer(size, "webgpu readBuffer")
+  let (aligned_offset, lead, aligned_size) = align_copy_range(offset, size)
+  let staging = self.staging_buffer(aligned_size, "webgpu readBuffer")
   defer {
     staging.destroy()
     staging.release()
@@ -379,10 +491,18 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_buffer(
     self.device.create_command_encoder(),
     "create_command_encoder",
   )
-  encoder.copy_buffer_to_buffer(source, offset, staging, 0, size)
+  encoder.copy_buffer_to_buffer(
+    source, aligned_offset, staging, 0, aligned_size,
+  )
   self.submit_encoder(encoder)
-  match staging.map_read_sync(self.device, size~) {
-    Ok(bytes) => bytes
+  match staging.map_read_sync(self.device, size=aligned_size) {
+    Ok(bytes) =>
+      if lead == 0UL && aligned_size == size {
+        bytes
+      } else {
+        let start = lead.to_int()
+        bytes[start:start + size.to_int()].to_owned()
+      }
     Err(message) => gpu_fail("readBuffer: \{message}")
   }
 }
@@ -395,8 +515,20 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
   offset,
   size,
 ) {
+  if size == 0UL {
+    self.maps[id] = {
+      staging: None,
+      size: 0UL,
+      lead: 0UL,
+      len: 0UL,
+      state: 1,
+      bytes: Some(b""),
+    }
+    return
+  }
   let source = lookup(self.buffers, buffer, "buffer")
-  let staging = self.staging_buffer(size, "webgpu mapAsync")
+  let (aligned_offset, lead, aligned_size) = align_copy_range(offset, size)
+  let staging = self.staging_buffer(aligned_size, "webgpu mapAsync")
   let mut registered = false
   defer (if !registered {
     staging.destroy()
@@ -406,12 +538,24 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
     self.device.create_command_encoder(),
     "create_command_encoder",
   )
-  encoder.copy_buffer_to_buffer(source, offset, staging, 0, size)
+  encoder.copy_buffer_to_buffer(
+    source, aligned_offset, staging, 0, aligned_size,
+  )
   self.submit_encoder(encoder)
-  let slot : MapSlot = { staging, size, state: 0, bytes: None, }
+  let slot : MapSlot = {
+    staging: Some(staging),
+    size: aligned_size,
+    lead,
+    len: size,
+    state: 0,
+    bytes: None,
+  }
   self.maps[id] = slot
   registered = true
-  let _ = staging.map_async(@webgpu.MapMode::read(), 0, size, fn(status, _) {
+  let _ = staging.map_async(@webgpu.MapMode::read(), 0, aligned_size, fn(
+    status,
+    _,
+  ) {
     slot.state = if status is Success { 1 } else { 2 }
   })
   let _ = self.device.poll(false)
@@ -427,10 +571,26 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_poll(self, id) {
     0 => Pending
     1 => {
       if slot.bytes is None {
-        let bytes = slot.staging.copy_mapped_range(0, slot.size)
-        slot.staging.unmap()
-        match bytes {
-          Some(bytes) => slot.bytes = Some(bytes)
+        match slot.staging {
+          Some(staging) => {
+            let bytes = staging.copy_mapped_range(0, slot.size)
+            staging.unmap()
+            match bytes {
+              Some(raw) => {
+                let sliced = if slot.lead == 0UL && slot.len == slot.size {
+                  raw
+                } else {
+                  let start = slot.lead.to_int()
+                  raw[start:start + slot.len.to_int()].to_owned()
+                }
+                slot.bytes = Some(sliced)
+              }
+              None => {
+                slot.state = 2
+                return Failed
+              }
+            }
+          }
           None => {
             slot.state = 2
             return Failed
@@ -447,8 +607,10 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_poll(self, id) {
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_cancel(self, id) {
   guard self.maps.get(id) is Some(slot) else { return }
   self.maps.remove(id)
-  slot.staging.destroy()
-  slot.staging.release()
+  if slot.staging is Some(staging) {
+    staging.destroy()
+    staging.release()
+  }
 }
 
 ///|
@@ -542,17 +704,22 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_texture(
   data,
 ) {
   let texture = self.copy_texture(desc.texture, true)
+  let layers = if desc.depth_or_array_layers == 0U {
+    1U
+  } else {
+    desc.depth_or_array_layers
+  }
   let src_row = desc.bytes_per_row
   let dst_row = (src_row + 255) / 256 * 256
+  let total_rows = (desc.height * layers).reinterpret_as_int()
   let upload = if dst_row == src_row {
     data.to_owned()
   } else {
     let src = src_row.reinterpret_as_int()
     let dst = dst_row.reinterpret_as_int()
-    let height = desc.height.reinterpret_as_int()
-    let out = Array::make(dst * height, b'\x00')
+    let out = Array::make(dst * total_rows, b'\x00')
     let data_len = data.length()
-    for row in 0..<height {
+    for row in 0..<total_rows {
       let row_start = row * src
       if row_start < data_len {
         let avail = data_len - row_start
@@ -568,7 +735,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_texture(
     @webgpu.TexelCopyTextureInfo::new(
       texture~,
       mip_level=desc.mip_level,
-      origin=@webgpu.Origin3D::new(x=desc.x, y=desc.y),
+      origin=@webgpu.Origin3D::new(x=desc.x, y=desc.y, z=desc.z),
       aspect=All,
     ),
     upload,
@@ -576,7 +743,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_texture(
       bytes_per_row=dst_row,
       rows_per_image=desc.height,
     ),
-    @webgpu.Extent3D::new(width=desc.width, height=desc.height),
+    @webgpu.Extent3D::new(
+      width=desc.width,
+      height=desc.height,
+      depth_or_array_layers=layers,
+    ),
   )
 }
 
@@ -590,6 +761,37 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_texture_rgba8(
   let (native, format) = lookup(self.textures, texture, "texture")
   let texels = self.read_rows(native, 0, width, height, bytes_per_texel(format))
   to_rgba8(format, texels, width, height, false)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_texture_rgba8_begin(
+  self,
+  id,
+  texture,
+  mip_level,
+  array_layer,
+  width,
+  height,
+) {
+  let (native, format) = lookup(self.textures, texture, "texture")
+  let texels = self.read_rows_at(
+    native,
+    mip_level,
+    array_layer,
+    0U,
+    width,
+    height,
+    bytes_per_texel(format),
+  )
+  let bytes = to_rgba8(format, texels, width, height, false)
+  self.maps[id] = {
+    staging: None,
+    size: bytes.length().to_uint64(),
+    lead: 0UL,
+    len: bytes.length().to_uint64(),
+    state: 1,
+    bytes: Some(bytes),
+  }
 }
 
 ///|
@@ -623,6 +825,19 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_query_set(
     ),
     "create_query_set",
   )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn destroy_query_set(
+  self,
+  handle,
+) {
+  guard self.query_sets.get(handle) is Some(set) else { return }
+  self.query_sets.remove(handle)
+  // wgpu-native's `wgpuQuerySetDestroy` drops the QuerySetId directly from
+  // wgpu-core storage, so calling both `destroy()` and `release()` panics on
+  // double-removal. `release()` drops the handle cleanly.
+  set.release()
 }
 
 ///|
@@ -714,8 +929,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn encode_copy(
       texture~,
       mip_level~,
       origin~,
+      origin_z~,
       width~,
       height~,
+      depth_or_array_layers~,
+      aspect~,
     ) =>
       native.copy_buffer_to_texture(
         @webgpu.TexelCopyBufferInfo::new(
@@ -729,17 +947,20 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn encode_copy(
         @webgpu.TexelCopyTextureInfo::new(
           texture=self.copy_texture(texture, true),
           mip_level~,
-          origin=@webgpu.Origin3D::new(x=origin.0, y=origin.1),
-          aspect=All,
+          origin=@webgpu.Origin3D::new(x=origin.0, y=origin.1, z=origin_z),
+          aspect=texture_aspect(aspect),
         ),
-        @webgpu.Extent3D::new(width~, height~),
+        @webgpu.Extent3D::new(width~, height~, depth_or_array_layers~),
       )
     TextureToBuffer(
       texture~,
       mip_level~,
       origin~,
+      origin_z~,
       width~,
       height~,
+      depth_or_array_layers~,
+      aspect~,
       buffer~,
       buffer_offset~,
       bytes_per_row~,
@@ -749,8 +970,8 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn encode_copy(
         @webgpu.TexelCopyTextureInfo::new(
           texture=self.copy_texture(texture, false),
           mip_level~,
-          origin=@webgpu.Origin3D::new(x=origin.0, y=origin.1),
-          aspect=All,
+          origin=@webgpu.Origin3D::new(x=origin.0, y=origin.1, z=origin_z),
+          aspect=texture_aspect(aspect),
         ),
         @webgpu.TexelCopyBufferInfo::new(
           buffer=lookup(self.buffers, buffer, "buffer"),
@@ -760,24 +981,32 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn encode_copy(
             rows_per_image=stride(rows_per_image),
           ),
         ),
-        @webgpu.Extent3D::new(width~, height~),
+        @webgpu.Extent3D::new(width~, height~, depth_or_array_layers~),
       )
     TextureToTexture(
       source~,
       source_mip_level~,
       source_origin~,
+      source_origin_z~,
       destination~,
       destination_mip_level~,
       destination_origin~,
+      destination_origin_z~,
       width~,
       height~,
+      depth_or_array_layers~,
+      aspect~,
     ) =>
       native.copy_texture_to_texture(
         @webgpu.TexelCopyTextureInfo::new(
           texture=self.copy_texture(source, false),
           mip_level=source_mip_level,
-          origin=@webgpu.Origin3D::new(x=source_origin.0, y=source_origin.1),
-          aspect=All,
+          origin=@webgpu.Origin3D::new(
+            x=source_origin.0,
+            y=source_origin.1,
+            z=source_origin_z,
+          ),
+          aspect=texture_aspect(aspect),
         ),
         @webgpu.TexelCopyTextureInfo::new(
           texture=self.copy_texture(destination, true),
@@ -785,10 +1014,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn encode_copy(
           origin=@webgpu.Origin3D::new(
             x=destination_origin.0,
             y=destination_origin.1,
+            z=destination_origin_z,
           ),
-          aspect=All,
+          aspect=texture_aspect(aspect),
         ),
-        @webgpu.Extent3D::new(width~, height~),
+        @webgpu.Extent3D::new(width~, height~, depth_or_array_layers~),
       )
     ClearBuffer(buffer~, offset~, size~) =>
       native.clear_buffer(

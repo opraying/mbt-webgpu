@@ -238,8 +238,14 @@ pub(open) trait GpuExecutor {
   fn begin_error_scope(Self) -> Unit
   /// Pop them; the errors the op raised, innermost scope first.
   fn end_error_scope(Self) -> Array[GpuErrorReport]
+  /// Begin popping the most recent error scope asynchronously; `id` names the pending result.
+  fn pop_error_scope_begin(Self, id : UInt32) -> Unit
+  /// Poll a pending asynchronous error scope pop; `None` while pending, `Some(errors)` when resolved.
+  fn pop_error_scope_poll(Self, id : UInt32) -> Array[GpuErrorReport]?
   /// Non-blocking device poll: runs completion and error callbacks.
   fn poll(Self) -> Unit
+  /// Schedule `on_done` once GPU/host microtasks have progressed one step.
+  fn wait_async(Self, on_done : () -> Unit) -> Unit
   /// Errors no scope caught since the last call, oldest first.
   fn take_uncaptured_errors(Self) -> Array[GpuErrorReport]
 
@@ -255,12 +261,27 @@ pub(open) trait GpuExecutor {
   /// Tightly packed RGBA8 rows, converted from the canvas format the way the
   /// compositor samples it.
   fn read_region_rgba8(Self, region : UInt32, width : UInt32, height : UInt32) -> Bytes raise GpuError
+  /// Begin an asynchronous readback of tightly packed RGBA8 rows from `region`;
+  /// poll completion via `map_read_poll(id)` / `map_read_cancel(id)`.
+  fn read_region_rgba8_begin(
+    Self,
+    id : UInt32,
+    region : UInt32,
+    width : UInt32,
+    height : UInt32,
+  ) -> Unit raise GpuError
   /// One texel in the texture's own byte order.
   fn read_region_pixel(Self, region : UInt32, x : UInt32, y : UInt32) -> Bytes raise GpuError
 
   // Resources.
   fn create_shader(Self, handle : UInt32, label : String?, code : String) -> Unit raise GpuError
   fn shader_compilation_info(Self, handle : UInt32) -> Array[CompilationMessage]
+  /// Begin querying WGSL compilation diagnostics asynchronously; `id` names the pending result.
+  fn shader_compilation_info_begin(Self, id : UInt32, handle : UInt32) -> Unit
+  /// Poll pending shader compilation diagnostics; `None` while pending.
+  fn shader_compilation_info_poll(Self, id : UInt32) -> Array[
+    CompilationMessage,
+  ]?
   fn create_bind_group_layout(
     Self,
     handle : UInt32,
@@ -277,10 +298,24 @@ pub(open) trait GpuExecutor {
     handle : UInt32,
     desc : RenderPipelineDescriptor,
   ) -> Unit raise GpuError
+  /// Reflect the bind group layout at `index` from a render pipeline into `layout_handle`.
+  fn render_pipeline_bind_group_layout(
+    Self,
+    pipeline : UInt32,
+    index : UInt32,
+    layout_handle : UInt32,
+  ) -> Unit raise GpuError
   fn create_compute_pipeline(
     Self,
     handle : UInt32,
     desc : ComputePipelineDescriptor,
+  ) -> Unit raise GpuError
+  /// Reflect the bind group layout at `index` from a compute pipeline into `layout_handle`.
+  fn compute_pipeline_bind_group_layout(
+    Self,
+    pipeline : UInt32,
+    index : UInt32,
+    layout_handle : UInt32,
   ) -> Unit raise GpuError
   fn create_buffer(Self, handle : UInt32, desc : BufferDescriptor) -> Unit raise GpuError
   fn write_buffer(Self, handle : UInt32, offset : UInt64, data : BytesView) -> Unit raise GpuError
@@ -310,8 +345,21 @@ pub(open) trait GpuExecutor {
   /// `queue.writeTexture` with the guest's (possibly unaligned) row pitch.
   fn write_texture(Self, desc : WriteTextureRequest, data : BytesView) -> Unit raise GpuError
   fn read_texture_rgba8(Self, texture : UInt32, width : UInt32, height : UInt32) -> Bytes raise GpuError
+  /// Begin an asynchronous readback of tightly packed RGBA8 rows from `texture` at `mip_level` / `array_layer`;
+  /// poll completion via `map_read_poll(id)` / `map_read_cancel(id)`.
+  fn read_texture_rgba8_begin(
+    Self,
+    id : UInt32,
+    texture : UInt32,
+    mip_level : UInt32,
+    array_layer : UInt32,
+    width : UInt32,
+    height : UInt32,
+  ) -> Unit raise GpuError
   fn create_sampler(Self, handle : UInt32, desc : SamplerDescriptor) -> Unit raise GpuError
   fn create_query_set(Self, handle : UInt32, desc : QuerySetDescriptor) -> Unit raise GpuError
+  /// Destroy a query set previously created by `create_query_set`.
+  fn destroy_query_set(Self, handle : UInt32) -> Unit
 
   // Encoding (replay of one recorded encoder).
   fn begin_encoder(Self, encoder : UInt32, label : String?) -> Unit raise GpuError

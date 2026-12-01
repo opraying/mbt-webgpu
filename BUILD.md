@@ -19,6 +19,7 @@ Invariants live in [`AGENTS.md`](AGENTS.md).
 | `./scripts/webgpu-build.sh pack [--generate] [--check]` | Stage consumer tarball `_release/webgpu-<version>.tar.gz`. |
 | `./scripts/webgpu-build.sh publish-check` | Tree invariants, 0-warning dual-target check, and `.moonignore` archive check. |
 | `./scripts/webgpu-build.sh fmt` / `fmt-check` | Format / check MoonBit sources via `moonfmt`. |
+| `./scripts/test-platform-e2e.sh [--macos\|--ios-sim\|--linux-docker\|--windows\|--android\|--all]` | Run the shared 16-suite real-GPU W3C WebGPU conformance suite across real native GPU drivers and browser/WebView JS engines. |
 
 | # | Situation | Command |
 | --- | --- | --- |

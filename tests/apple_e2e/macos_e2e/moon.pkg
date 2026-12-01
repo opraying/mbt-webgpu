@@ -1,0 +1,14 @@
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "opraying/webgpu/WebGPUNative" @native,
+  "opraying/webgpu_conformance" @conf,
+  "opraying/webgpu_apple_e2e" @apple,
+  "opraying/objc2/Objc2Runtime",
+  "opraying/objc2/CoreFoundation",
+  "opraying/objc2/Foundation",
+  "opraying/objc2/AppKit",
+  "opraying/objc2/WebKit",
+} for "test"
+
+supported_targets = "native"
