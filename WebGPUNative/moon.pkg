@@ -1,0 +1,15 @@
+// Native WebGPU executor (`WgpuExecutor`) and runtime (`WgpuRuntime`) over
+// `opraying/webgpu/WebGPUWgpuFfi` (Metal / Vulkan / DX12 via wgpu-native).
+import {
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/webgpu/WebGPUWgpuFfi" @webgpu,
+  "moonbitlang/core/math",
+}
+
+import {
+  "moonbitlang/core/json",
+} for "wbtest"
+
+supported_targets = "native"
+
+warnings = "-implicit_impl_as_method"

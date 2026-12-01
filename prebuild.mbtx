@@ -1,0 +1,499 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+----
+
+///|
+/// Cross-OS prebuild hook (`moon.mod: "--moonbit-unstable-prebuild"`).
+/// Pure MoonBit `.mbtx` executed directly by `moon` via `moonrun` — zero Node.js/JS.
+/// Resolves per-target `wgpu-native/<target>` static archive & headers for
+/// `opraying/webgpu/WebGPUWgpuFfi`, stages headers into `_build/wgpu-include/webgpu`,
+/// and emits link_configs scoped strictly to `opraying/webgpu/WebGPUWgpuFfi`.
+
+///|
+#external
+priv type XStringCreateHandle
+
+///|
+#external
+priv type XExternString
+
+///|
+#external
+priv type XByteArrayCreateHandle
+
+///|
+#external
+priv type XByteArrayReadHandle
+
+///|
+#external
+priv type XExternByteArray
+
+///|
+fn begin_create_string() -> XStringCreateHandle = "__moonbit_fs_unstable" "begin_create_string"
+
+///|
+fn string_append_char(handle : XStringCreateHandle, ch : Char) = "__moonbit_fs_unstable" "string_append_char"
+
+///|
+fn finish_create_string(handle : XStringCreateHandle) -> XExternString = "__moonbit_fs_unstable" "finish_create_string"
+
+///|
+fn begin_read_byte_array(s : XExternByteArray) -> XByteArrayReadHandle = "__moonbit_fs_unstable" "begin_read_byte_array"
+
+///|
+fn byte_array_read_byte(handle : XByteArrayReadHandle) -> Int = "__moonbit_fs_unstable" "byte_array_read_byte"
+
+///|
+fn finish_read_byte_array(handle : XByteArrayReadHandle) = "__moonbit_fs_unstable" "finish_read_byte_array"
+
+///|
+fn begin_create_byte_array() -> XByteArrayCreateHandle = "__moonbit_fs_unstable" "begin_create_byte_array"
+
+///|
+fn byte_array_append_byte(handle : XByteArrayCreateHandle, ch : Int) = "__moonbit_fs_unstable" "byte_array_append_byte"
+
+///|
+fn finish_create_byte_array(
+  handle : XByteArrayCreateHandle,
+) -> XExternByteArray = "__moonbit_fs_unstable" "finish_create_byte_array"
+
+///|
+fn path_exists_ffi(path : XExternString) -> Bool = "__moonbit_fs_unstable" "path_exists"
+
+///|
+fn create_dir_ffi(path : XExternString) -> Int = "__moonbit_fs_unstable" "create_dir_new"
+
+///|
+fn read_file_to_bytes_ffi(path : XExternString) -> Int = "__moonbit_fs_unstable" "read_file_to_bytes_new"
+
+///|
+fn get_file_content_ffi() -> XExternByteArray = "__moonbit_fs_unstable" "get_file_content"
+
+///|
+fn write_bytes_to_file_ffi(
+  path : XExternString,
+  content : XExternByteArray,
+) -> Int = "__moonbit_fs_unstable" "write_bytes_to_file_new"
+
+///|
+fn string_to_extern(s : String) -> XExternString {
+  let handle = begin_create_string()
+  for i = 0; i < s.length(); i = i + 1 {
+    string_append_char(handle, UInt16::unsafe_to_char(s.code_unit_at(i)))
+  }
+  finish_create_string(handle)
+}
+
+///|
+fn byte_array_to_extern(s : Bytes) -> XExternByteArray {
+  let handle = begin_create_byte_array()
+  for i = 0; i < s.length(); i = i + 1 {
+    byte_array_append_byte(handle, s[i].to_int())
+  }
+  finish_create_byte_array(handle)
+}
+
+///|
+fn byte_array_from_extern(e : XExternByteArray) -> Bytes {
+  let buf : Array[Byte] = []
+  let handle = begin_read_byte_array(e)
+  while true {
+    let ch = byte_array_read_byte(handle)
+    if ch == -1 {
+      break
+    }
+    buf.push(ch.to_byte())
+  }
+  finish_read_byte_array(handle)
+  Bytes::from_array(buf)
+}
+
+///|
+fn path_exists(p : String) -> Bool {
+  path_exists_ffi(string_to_extern(p))
+}
+
+///|
+fn mkdir_p(p : String) -> Unit {
+  if path_exists(p) {
+    return
+  }
+  let norm = p.replace_all(old="\\", new="/")
+  let parts : Array[String] = []
+  for seg in norm.split("/") {
+    parts.push(seg.to_owned())
+  }
+  let mut cur = ""
+  for i = 0; i < parts.length(); i = i + 1 {
+    let seg = parts[i]
+    if i == 0 && seg == "" {
+      cur = "/"
+      continue
+    }
+    if seg == "" {
+      continue
+    }
+    cur = if cur == "" || cur == "/" { cur + seg } else { cur + "/" + seg }
+    if !path_exists(cur) {
+      let _ = create_dir_ffi(string_to_extern(cur))
+    }
+  }
+}
+
+///|
+fn read_bytes(p : String) -> Bytes? {
+  if read_file_to_bytes_ffi(string_to_extern(p)) == -1 {
+    return None
+  }
+  Some(byte_array_from_extern(get_file_content_ffi()))
+}
+
+///|
+fn write_bytes(p : String, data : Bytes) -> Unit {
+  let _ = write_bytes_to_file_ffi(string_to_extern(p), byte_array_to_extern(data))
+}
+
+///|
+fn parent_dir(p : String) -> String {
+  let norm = p.replace_all(old="\\", new="/")
+  let mut end = norm.length()
+  while end > 1 && norm.code_unit_at(end - 1) == '/' {
+    end -= 1
+  }
+  let mut last = -1
+  for i = 0; i < end; i = i + 1 {
+    if norm.code_unit_at(i) == '/' {
+      last = i
+    }
+  }
+  if last <= 0 {
+    if last == 0 { "/" } else { "" }
+  } else {
+    norm.unsafe_substring(start=0, end=last)
+  }
+}
+
+///|
+fn find_root() -> String {
+  let start = @env.current_dir().unwrap_or(".")
+  let mut cur = start
+  for _i = 0; _i < 16; _i = _i + 1 {
+    if path_exists(cur + "/moon.work") ||
+      path_exists(cur + "/vendor/wgpu-native") ||
+      path_exists(cur + "/moon.mod") {
+      return cur
+    }
+    let next = parent_dir(cur)
+    if next == "" || next == cur {
+      break
+    }
+    cur = next
+  }
+  start
+}
+
+///|
+fn resolve_vendor_root(root : String, resolved : String) -> String? {
+  let candidates : Array[String] = []
+  match @env.get_env_var("WGPU_NATIVE_DIR") {
+    Some(dir) if dir.trim().length() > 0 => {
+      let d = dir.trim().to_owned()
+      candidates.push(d + "/" + resolved)
+      candidates.push(d)
+    }
+    _ => ()
+  }
+  candidates.push(root + "/vendor/wgpu-native/" + resolved)
+  candidates.push(root + "/../../mbt-platforms/deps/wgpu-native/" + resolved)
+  match @env.get_env_var("HOME") {
+    Some(home) if home.trim().length() > 0 => {
+      let h = home.trim().to_owned()
+      candidates.push(h + "/.cache/mbt-webgpu/wgpu-native/" + resolved)
+      candidates.push(
+        h + "/.cache/holt/wgpu-native/holt-wgpu30-589e6ca-extras/" + resolved,
+      )
+    }
+    _ => ()
+  }
+  for cand in candidates {
+    if path_exists(cand + "/include") && path_exists(cand + "/lib") {
+      return Some(cand)
+    }
+  }
+  None
+}
+
+///|
+fn stage_headers(dst_root : String, inc_dir : String) -> Unit {
+  let active_inc = dst_root + "/_build/wgpu-include/webgpu"
+  mkdir_p(active_inc)
+  for hdr in ["webgpu.h", "wgpu.h"] {
+    let src_hdr = inc_dir + "/webgpu/" + hdr
+    let dst_hdr = active_inc + "/" + hdr
+    match read_bytes(src_hdr) {
+      None => ()
+      Some(src_bytes) => {
+        let needs_write = match read_bytes(dst_hdr) {
+          None => true
+          Some(dst_bytes) => dst_bytes != src_bytes
+        }
+        if needs_write {
+          write_bytes(dst_hdr, src_bytes)
+        }
+      }
+    }
+  }
+}
+
+///|
+fn is_non_native(s : String) -> Bool {
+  s == "js" || s == "web" || s == "wasm" || s == "wasm-gc" || s == "none"
+}
+
+///|
+fn quote_if_ws(p : String) -> String {
+  for i = 0; i < p.length(); i = i + 1 {
+    let c = p.code_unit_at(i)
+    if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+      return "\"" + p + "\""
+    }
+  }
+  p
+}
+
+///|
+fn normalize_target(raw : String) -> String {
+  let s = raw.trim().to_owned().to_lower()
+  if s == "" {
+    return ""
+  }
+  if is_non_native(s) {
+    return s
+  }
+  if s.contains("ios-sim") ||
+    s.contains("iphonesimulator") ||
+    s == "ios-aarch64-simulator" {
+    return "ios-aarch64-simulator"
+  }
+  if s == "ios" ||
+    s == "ios-arm64" ||
+    s == "ios-aarch64" ||
+    s == "iphoneos" ||
+    s == "ios-dbg" {
+    return "ios-aarch64"
+  }
+  if s.has_prefix("android") || s == "arm64-v8a" {
+    return "android-aarch64"
+  }
+  if s == "linux-aarch64" ||
+    s == "linux-arm64" ||
+    s == "linux-aarch64-dbg" ||
+    s == "linux-arm64-dbg" ||
+    s.contains("aarch64-linux") {
+    return "linux-aarch64"
+  }
+  if s == "linux-x86_64" ||
+    s == "linux-x64" ||
+    s == "linux-x86_64-dbg" ||
+    s == "linux-x64-dbg" ||
+    s.contains("x86_64-linux") {
+    return "linux-x86_64"
+  }
+  if s.has_prefix("windows") || s.has_prefix("win32") {
+    return "windows-x86_64-msvc"
+  }
+  if s.has_prefix("macos") || s.has_prefix("darwin") || s == "macosx" {
+    return "macos-aarch64"
+  }
+  ""
+}
+
+///|
+fn detect_host_target() -> String {
+  if path_exists("/System/Library/CoreServices/SystemVersion.plist") {
+    return "macos-aarch64"
+  }
+  let os_env = @env.get_env_var("OS").unwrap_or("").to_lower()
+  if os_env.contains("windows") ||
+    @env.get_env_var("COMSPEC") is Some(_) ||
+    @env.current_dir().unwrap_or("").contains("\\") {
+    return "windows-x86_64-msvc"
+  }
+  let ht = @env.get_env_var("HOSTTYPE").unwrap_or("").to_lower()
+  if ht.contains("aarch64") || ht.contains("arm64") {
+    return "linux-aarch64"
+  }
+  if ht.contains("x86_64") || ht.contains("amd64") {
+    return "linux-x86_64"
+  }
+  match read_bytes("/proc/cpuinfo") {
+    Some(b) => {
+      let sb = StringBuilder()
+      let lim = if b.length() < 4096 { b.length() } else { 4096 }
+      for i = 0; i < lim; i = i + 1 {
+        let ch = b[i].to_int()
+        if ch >= 32 && ch < 127 {
+          sb.write_char(Int::unsafe_to_char(ch))
+        }
+      }
+      let txt = sb.to_string().to_lower()
+      if txt.contains("aarch64") || txt.contains("cpu implementer") {
+        return "linux-aarch64"
+      }
+      return "linux-x86_64"
+    }
+    None => ()
+  }
+  "macos-aarch64"
+}
+
+///|
+fn detect_target() -> String {
+  let keys = [
+    "WGPU_TARGET", "MBT_TARGET", "OBJC2_TARGET", "LINUX_TARGET", "WIN32_TARGET",
+  ]
+  for k in keys {
+    match @env.get_env_var(k) {
+      Some(v) if v.trim().length() > 0 => {
+        let norm = normalize_target(v)
+        if norm != "" {
+          return norm
+        }
+      }
+      _ => ()
+    }
+  }
+  match @env.get_env_var("ANDROID_ABI") {
+    Some(v) if v.trim().length() > 0 => {
+      let norm = normalize_target("android-" + v)
+      if norm != "" {
+        return norm
+      }
+    }
+    _ => ()
+  }
+  let moon_cc = @env.get_env_var("MOON_CC")
+    .unwrap_or("")
+    .trim()
+    .to_owned()
+    .to_lower()
+  if moon_cc != "" {
+    if moon_cc.contains("iphonesimulator") {
+      return "ios-aarch64-simulator"
+    }
+    if moon_cc.contains("iphoneos") {
+      return "ios-aarch64"
+    }
+    if moon_cc.contains("android") {
+      return "android-aarch64"
+    }
+    if moon_cc.contains("aarch64") && moon_cc.contains("linux") {
+      return "linux-aarch64"
+    }
+    if moon_cc.contains("x86_64") && moon_cc.contains("linux") {
+      return "linux-x86_64"
+    }
+    if moon_cc.has_suffix("cl") ||
+      moon_cc.has_suffix("cl.exe") ||
+      moon_cc.contains("msvc") {
+      return "windows-x86_64-msvc"
+    }
+  }
+  detect_host_target()
+}
+
+///|
+fn build_link_flags(target : String, lib_dir : String) -> String {
+  let q = quote_if_ws(lib_dir)
+  match target {
+    "macos-aarch64" =>
+      "-L" + q + " -lwgpu_native -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOKit -framework IOSurface -lobjc"
+    "ios-aarch64" | "ios-aarch64-simulator" =>
+      "-L" + q + " -lwgpu_native -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOSurface -lobjc"
+    "linux-aarch64" | "linux-x86_64" =>
+      "-L" + q + " -lwgpu_native -ldl -lm -lpthread"
+    "android-aarch64" =>
+      "-L" + q + " -lwgpu_native -landroid -llog -ldl -lm"
+    "windows-x86_64-msvc" => {
+      let posix_lib = lib_dir.replace_all(old="\\", new="/")
+      let lib_file = quote_if_ws(posix_lib + "/wgpu_native.lib")
+      lib_file + " d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib user32.lib gdi32.lib kernel32.lib ws2_32.lib advapi32.lib bcrypt.lib ntdll.lib userenv.lib ole32.lib oleaut32.lib propsys.lib runtimeobject.lib opengl32.lib"
+    }
+    _ => ""
+  }
+}
+
+///|
+fn emit_empty() -> Unit {
+  let obj = Json::object({
+    "vars": Json::object({ "WGPU_NATIVE_STUB_CC_FLAGS": Json::string("") }),
+  })
+  println(obj.stringify())
+}
+
+///|
+fn main {
+  let start = @env.current_dir().unwrap_or(".")
+  let root = find_root()
+  let backend = @env.get_env_var("MOON_BACKEND")
+    .unwrap_or("native")
+    .trim()
+    .to_owned()
+    .to_lower()
+  let resolved = detect_target()
+  if (backend != "native" && backend != "llvm") || is_non_native(resolved) {
+    emit_empty()
+    return
+  }
+
+  let vendor_root = match resolve_vendor_root(root, resolved) {
+    Some(v) => v
+    None => {
+      emit_empty()
+      return
+    }
+  }
+  let inc_dir = vendor_root + "/include"
+  let lib_dir = vendor_root + "/lib"
+
+  stage_headers(root, inc_dir)
+  if start != root {
+    stage_headers(start, inc_dir)
+  }
+
+  let moon_cc = @env.get_env_var("MOON_CC")
+    .unwrap_or("")
+    .trim()
+    .to_owned()
+    .to_lower()
+  let is_msvc = resolved == "windows-x86_64-msvc" ||
+    moon_cc.has_suffix("cl") ||
+    moon_cc.has_suffix("cl.exe")
+  let stub_flags = if is_msvc {
+    "/I" + quote_if_ws(inc_dir)
+  } else {
+    "-I" + quote_if_ws(inc_dir)
+  }
+  let link_flags = build_link_flags(resolved, lib_dir)
+  let link_configs : Array[Json] = if link_flags != "" {
+    [
+      Json::object({
+        "package": Json::string("opraying/webgpu/WebGPUWgpuFfi"),
+        "link_flags": Json::string(link_flags),
+      }),
+    ]
+  } else {
+    []
+  }
+  let out = Json::object({
+    "vars": Json::object({
+      "WGPU_NATIVE_STUB_CC_FLAGS": Json::string(stub_flags),
+    }),
+    "link_configs": Json::array(link_configs),
+  })
+  println(out.stringify())
+}

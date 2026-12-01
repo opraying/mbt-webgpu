@@ -1,0 +1,1112 @@
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn device_facts(self) {
+  self.facts
+}
+
+///|
+/// Internal, out-of-memory, then validation: same push order as the Rust
+/// guest runtime. Pop innermost first so a caught error is `__gpuError`
+/// on the op, including `type: "internal"`.
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_error_scope(self) {
+  self.device.push_error_scope(Internal)
+  self.device.push_error_scope(OutOfMemory)
+  self.device.push_error_scope(Validation)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn end_error_scope(self) {
+  let caught = []
+  for _ in 0..<3 {
+    if self.pop_scope() is Some(report) {
+      caught.push(report)
+    }
+  }
+  caught
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn poll(self) {
+  let _ = self.device.poll(false)
+  self.instance.process_events()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn take_uncaptured_errors(self) {
+  let errors = self.uncaptured.copy()
+  self.uncaptured.clear()
+  errors
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn region_allocate(
+  self,
+  region,
+  desc,
+) {
+  self.allocate_region(region, desc)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn region_release(self, region) {
+  self.release_region(region)
+}
+
+///|
+/// A view of a direct surface region resolves per frame; the texture is
+/// acquired now, on the frame's first view.
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_region_view(
+  self,
+  view,
+  region,
+  desc,
+) {
+  let slot = lookup(self.regions, region, "region")
+  match (slot.texture, slot.surface) {
+    (Some(texture), _) => {
+      let native = created(
+        texture.create_view(descriptor?=view_descriptor(desc)),
+        "Texture::create_view",
+      )
+      self.views[view] = Native(native)
+    }
+    (None, Some(surface)) => {
+      self.acquire(surface) |> ignore
+      self.views[view] = SurfaceFrame(region~, desc~)
+    }
+    (None, None) => gpu_fail("region \{region} has no texture")
+  }
+  self.view_regions[view] = region
+  self.view_formats[view] = match desc {
+    Some({ format: Some(format), .. }) => format
+    _ => slot.format
+  }
+}
+
+///|
+/// The texture whose pixels `readRegion*` copies: the offscreen region, the
+/// acquired drawable this frame, the last presented snapshot, or the
+/// occluded stand-in.
+fn region_pixels(
+  slot : RegionSlot,
+  region : UInt32,
+) -> @webgpu.Texture raise @gpu.GpuError {
+  match (slot.texture, slot.surface) {
+    (Some(texture), _) => texture
+    (None, Some(surface)) =>
+      match
+        (surface.current, surface.occluded, surface.stand_in, surface.snapshot) {
+        (Some(texture), _, _, _) => texture
+        (None, true, Some(texture), _) => texture
+        (None, _, _, Some(texture)) => texture
+        (None, _, Some(texture), None) => texture
+        _ =>
+          gpu_fail(
+            "region \{region} presents to a surface; its pixels are gone after present",
+          )
+      }
+    (None, None) => gpu_fail("region \{region} has no texture")
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_region_rgba8(
+  self,
+  region,
+  width,
+  height,
+) {
+  let slot = lookup(self.regions, region, "region")
+  let texture = region_pixels(slot, region)
+  let texels = self.read_rows(
+    texture,
+    0,
+    width,
+    height,
+    bytes_per_texel(slot.format),
+  )
+  to_rgba8(slot.format, texels, width, height, slot.alpha_opaque)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_region_pixel(
+  self,
+  region,
+  x,
+  y,
+) {
+  let slot = lookup(self.regions, region, "region")
+  let texture = region_pixels(slot, region)
+  let bpp = bytes_per_texel(slot.format)
+  let row = self.read_rows(texture, y, slot.width, 1, bpp)
+  let at = (x * bpp).reinterpret_as_int()
+  row[at:at + bpp.reinterpret_as_int()].to_owned()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_shader(
+  self,
+  handle,
+  label,
+  code,
+) {
+  self.shaders[handle] = created(
+    self.device.create_shader_module_wgsl(code, label=label_of(label)),
+    "create_shader_module",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn shader_compilation_info(
+  self,
+  handle,
+) {
+  guard self.shaders.get(handle) is Some(module_) else { return [] }
+  let cell : Ref[@webgpu.CompilationInfo?] = { val: None, }
+  let _ = module_.get_compilation_info(fn(_, info) {
+    cell.val = Some(info.unwrap_or({ messages: [], }))
+  })
+  for i = 0; cell.val is None && i < pump_limit; i = i + 1 {
+    self.instance.process_events()
+  }
+  match cell.val {
+    Some(info) => info.messages.map(compilation_message)
+    None => []
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_bind_group_layout(
+  self,
+  handle,
+  desc,
+) {
+  self.bind_group_layouts[handle] = created(
+    self.device.create_bind_group_layout(
+      @webgpu.BindGroupLayoutDescriptor::new(
+        label=label_of(desc.label),
+        entries=desc.entries.map(binding_layout_entry),
+      ),
+    ),
+    "create_bind_group_layout",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_pipeline_layout(
+  self,
+  handle,
+  desc,
+) {
+  let layouts = []
+  for layout in desc.bind_group_layouts {
+    layouts.push(lookup(self.bind_group_layouts, layout, "bind group layout"))
+  }
+  self.pipeline_layouts[handle] = created(
+    self.device.create_pipeline_layout(
+      @webgpu.PipelineLayoutDescriptor::new(
+        label=label_of(desc.label),
+        bind_group_layouts=layouts,
+      ),
+    ),
+    "create_pipeline_layout",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_bind_group(
+  self,
+  handle,
+  desc,
+) {
+  for entry in desc.entries {
+    let (view, usage) = match entry.resource {
+      TextureView(view) => (view, 0x04UL)
+      StorageTextureView(view) => (view, 0x08UL)
+      _ => continue
+    }
+    if self.views.get(view) is Some(SurfaceFrame(region~, ..)) &&
+      self.regions.get(region) is Some({ surface: Some(surface), .. }) &&
+      (surface.usages & usage) == 0 {
+      self.demote_region(region)
+    }
+  }
+  self.bind_groups[handle] = self.build_bind_group(desc)
+  let on_surface = desc.entries.any(fn(entry) {
+    match entry.resource {
+      TextureView(view) | StorageTextureView(view) =>
+        self.views.get(view) is Some(SurfaceFrame(..))
+      _ => false
+    }
+  })
+  if on_surface {
+    self.surface_groups[handle] = { desc, frame: self.frame, }
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_render_pipeline(
+  self,
+  handle,
+  desc,
+) {
+  let fragment = match desc.fragment {
+    None => None
+    Some(stage) =>
+      Some(
+        @webgpu.FragmentState::new(
+          module_=lookup(self.shaders, stage.shader, "shader module"),
+          entry_point=Some(stage.entry_point),
+          targets=stage.targets.map(color_target),
+        ),
+      )
+  }
+  self.render_pipelines[handle] = created(
+    self.device.create_render_pipeline(
+      @webgpu.RenderPipelineDescriptor::new(
+        label=label_of(desc.label),
+        layout=Some(
+          lookup(self.pipeline_layouts, desc.layout, "pipeline layout"),
+        ),
+        vertex=@webgpu.VertexState::new(
+          module_=lookup(self.shaders, desc.vertex_module, "shader module"),
+          entry_point=Some(desc.vertex_entry_point),
+          buffers=desc.vertex_buffers.map(vertex_buffer_layout),
+        ),
+        primitive=primitive_state(desc.primitive),
+        depth_stencil=desc.depth_stencil.map(depth_stencil_state),
+        multisample=@webgpu.MultisampleState::new(
+          count=desc.multisample.count,
+          mask=desc.multisample.mask,
+          alpha_to_coverage_enabled=desc.multisample.alpha_to_coverage_enabled,
+        ),
+        fragment~,
+      ),
+    ),
+    "create_render_pipeline",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_compute_pipeline(
+  self,
+  handle,
+  desc,
+) {
+  self.compute_pipelines[handle] = created(
+    self.device.create_compute_pipeline(
+      @webgpu.ComputePipelineDescriptor::new(
+        label=label_of(desc.label),
+        layout=Some(
+          lookup(self.pipeline_layouts, desc.layout, "pipeline layout"),
+        ),
+        compute=@webgpu.ComputeState::new(
+          module_=lookup(self.shaders, desc.shader, "shader module"),
+          entry_point=Some(desc.entry_point),
+        ),
+      ),
+    ),
+    "create_compute_pipeline",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_buffer(
+  self,
+  handle,
+  desc,
+) {
+  self.buffers[handle] = created(
+    self.device.create_buffer(
+      @webgpu.BufferDescriptor::new(
+        label=label_of(desc.label),
+        usage=buffer_usage(desc.usage),
+        size=desc.size,
+      ),
+    ),
+    "create_buffer",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_buffer(
+  self,
+  handle,
+  offset,
+  data,
+) {
+  self.queue.write_buffer(
+    lookup(self.buffers, handle, "buffer"),
+    offset,
+    data.to_owned(),
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_buffer(
+  self,
+  handle,
+  offset,
+  size,
+) {
+  let source = lookup(self.buffers, handle, "buffer")
+  let staging = self.staging_buffer(size, "webgpu readBuffer")
+  defer {
+    staging.destroy()
+    staging.release()
+  }
+  let encoder = created(
+    self.device.create_command_encoder(),
+    "create_command_encoder",
+  )
+  encoder.copy_buffer_to_buffer(source, offset, staging, 0, size)
+  self.submit_encoder(encoder)
+  match staging.map_read_sync(self.device, size~) {
+    Ok(bytes) => bytes
+    Err(message) => gpu_fail("readBuffer: \{message}")
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
+  self,
+  id,
+  buffer,
+  offset,
+  size,
+) {
+  let source = lookup(self.buffers, buffer, "buffer")
+  let staging = self.staging_buffer(size, "webgpu mapAsync")
+  let encoder = created(
+    self.device.create_command_encoder(),
+    "create_command_encoder",
+  )
+  encoder.copy_buffer_to_buffer(source, offset, staging, 0, size)
+  self.submit_encoder(encoder)
+  let slot : MapSlot = { staging, size, state: 0, bytes: None, }
+  self.maps[id] = slot
+  let _ = staging.map_async(@webgpu.MapMode::read(), 0, size, fn(status, _) {
+    slot.state = if status is Success { 1 } else { 2 }
+  })
+  let _ = self.device.poll(false)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_poll(self, id) {
+  guard self.maps.get(id) is Some(slot) else { return Failed }
+  if slot.state == 0 {
+    let _ = self.device.poll(false)
+  }
+  match slot.state {
+    0 => Pending
+    1 => {
+      if slot.bytes is None {
+        let bytes = slot.staging.copy_mapped_range(0, slot.size)
+        slot.staging.unmap()
+        match bytes {
+          Some(bytes) => slot.bytes = Some(bytes)
+          None => {
+            slot.state = 2
+            return Failed
+          }
+        }
+      }
+      Ready(slot.bytes.unwrap())
+    }
+    _ => Failed
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_cancel(self, id) {
+  guard self.maps.get(id) is Some(slot) else { return }
+  self.maps.remove(id)
+  slot.staging.destroy()
+  slot.staging.release()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn destroy_buffer(self, handle) {
+  guard self.buffers.get(handle) is Some(buffer) else { return }
+  self.buffers.remove(handle)
+  buffer.destroy()
+  buffer.release()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_texture(
+  self,
+  handle,
+  desc,
+) {
+  let texture = created(
+    self.device.create_texture(
+      @webgpu.TextureDescriptor::new(
+        label=label_of(desc.label),
+        usage=texture_usage(desc.usage),
+        dimension=match desc.dimension {
+          D1 => N1D
+          D2 => N2D
+          D3 => N3D
+        },
+        size=@webgpu.Extent3D::new(
+          width=desc.width,
+          height=desc.height,
+          depth_or_array_layers=desc.depth_or_array_layers,
+        ),
+        format=texture_format(desc.format),
+        mip_level_count=desc.mip_level_count,
+        sample_count=desc.sample_count,
+        view_formats=texture_formats(desc.view_formats),
+      ),
+    ),
+    "create_texture",
+  )
+  self.textures[handle] = (texture, desc.format)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_texture_view(
+  self,
+  view,
+  texture,
+  desc,
+) {
+  let (native, format) = lookup(self.textures, texture, "texture")
+  self.views[view] = Native(
+    created(
+      native.create_view(descriptor?=view_descriptor(desc)),
+      "Texture::create_view",
+    ),
+  )
+  self.view_formats[view] = match desc {
+    Some({ format: Some(format), .. }) => format
+    _ => format
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn release_view(self, view) {
+  if self.views.get(view) is Some(Native(native)) {
+    native.release()
+  }
+  self.views.remove(view)
+  if self.frame_views.get(view) is Some(native) {
+    native.release()
+    self.frame_views.remove(view)
+  }
+  self.view_formats.remove(view)
+  self.view_regions.remove(view)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn destroy_texture(self, handle) {
+  guard self.textures.get(handle) is Some((texture, _)) else { return }
+  self.textures.remove(handle)
+  texture.destroy()
+  texture.release()
+}
+
+///|
+/// `queue.writeTexture`; a tight guest row is padded to 256 bytes like
+/// webgpu.rs did.
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_texture(
+  self,
+  desc,
+  data,
+) {
+  let (texture, _) = lookup(self.textures, desc.texture, "texture")
+  let src_row = desc.bytes_per_row
+  let dst_row = (src_row + 255) / 256 * 256
+  let upload = if dst_row == src_row {
+    data.to_owned()
+  } else {
+    let src = src_row.reinterpret_as_int()
+    let dst = dst_row.reinterpret_as_int()
+    let out = Array::make(dst * desc.height.reinterpret_as_int(), b'\x00')
+    for row in 0..<desc.height.reinterpret_as_int() {
+      for i in 0..<src {
+        out[row * dst + i] = data[row * src + i]
+      }
+    }
+    Bytes::from_array(out[:])
+  }
+  self.queue.write_texture(
+    @webgpu.TexelCopyTextureInfo::new(
+      texture~,
+      mip_level=desc.mip_level,
+      origin=@webgpu.Origin3D::new(x=desc.x, y=desc.y),
+      aspect=All,
+    ),
+    upload,
+    @webgpu.TexelCopyBufferLayout::new(
+      bytes_per_row=dst_row,
+      rows_per_image=desc.height,
+    ),
+    @webgpu.Extent3D::new(width=desc.width, height=desc.height),
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_texture_rgba8(
+  self,
+  texture,
+  width,
+  height,
+) {
+  let (native, format) = lookup(self.textures, texture, "texture")
+  let texels = self.read_rows(native, 0, width, height, bytes_per_texel(format))
+  to_rgba8(format, texels, width, height, false)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_sampler(
+  self,
+  handle,
+  desc,
+) {
+  self.samplers[handle] = created(
+    self.device.create_sampler(descriptor=sampler_descriptor(desc)),
+    "create_sampler",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_query_set(
+  self,
+  handle,
+  desc,
+) {
+  self.query_sets[handle] = created(
+    self.device.create_query_set(
+      @webgpu.QuerySetDescriptor::new(
+        label=label_of(desc.label),
+        type_=match desc.type_ {
+          Occlusion => Occlusion
+          Timestamp => Timestamp
+        },
+        count=desc.count,
+      ),
+    ),
+    "create_query_set",
+  )
+}
+
+///|
+/// Drop an encoder a failed replay left open.
+fn WgpuExecutor::abandon_recording(self : WgpuExecutor) -> Unit {
+  guard self.recording is Some(recording) else { return }
+  self.recording = None
+  if recording.render is Some(pass) {
+    pass.end()
+    pass.release()
+  }
+  if recording.compute is Some(pass) {
+    pass.end()
+    pass.release()
+  }
+  recording.encoder.release()
+}
+
+///|
+fn WgpuExecutor::recording(
+  self : WgpuExecutor,
+  encoder : UInt32,
+) -> Recording raise @gpu.GpuError {
+  match self.recording {
+    Some(recording) if recording.handle == encoder => recording
+    _ => gpu_fail("encoder \{encoder} is not being replayed")
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_encoder(
+  self,
+  encoder,
+  label,
+) {
+  self.abandon_recording()
+  let native = created(
+    self.device.create_command_encoder(
+      descriptor=@webgpu.CommandEncoderDescriptor::new(label=label_of(label)),
+    ),
+    "create_command_encoder",
+  )
+  self.recording = Some({
+    handle: encoder,
+    encoder: native,
+    render: None,
+    compute: None,
+  })
+}
+
+///|
+fn stride(value : UInt32?) -> UInt32 {
+  value.unwrap_or(@webgpu.copy_stride_undefined)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn encode_copy(
+  self,
+  encoder,
+  copy,
+) {
+  let native = self.recording(encoder).encoder
+  match copy {
+    BufferToBuffer(
+      source~,
+      source_offset~,
+      destination~,
+      destination_offset~,
+      size~,
+    ) =>
+      native.copy_buffer_to_buffer(
+        lookup(self.buffers, source, "buffer"),
+        source_offset,
+        lookup(self.buffers, destination, "buffer"),
+        destination_offset,
+        size,
+      )
+    BufferToTexture(
+      buffer~,
+      buffer_offset~,
+      bytes_per_row~,
+      rows_per_image~,
+      texture~,
+      mip_level~,
+      origin~,
+      width~,
+      height~,
+    ) =>
+      native.copy_buffer_to_texture(
+        @webgpu.TexelCopyBufferInfo::new(
+          buffer=lookup(self.buffers, buffer, "buffer"),
+          layout=@webgpu.TexelCopyBufferLayout::new(
+            offset=buffer_offset,
+            bytes_per_row=stride(bytes_per_row),
+            rows_per_image=stride(rows_per_image),
+          ),
+        ),
+        @webgpu.TexelCopyTextureInfo::new(
+          texture=self.copy_texture(texture, true),
+          mip_level~,
+          origin=@webgpu.Origin3D::new(x=origin.0, y=origin.1),
+          aspect=All,
+        ),
+        @webgpu.Extent3D::new(width~, height~),
+      )
+    TextureToBuffer(
+      texture~,
+      mip_level~,
+      origin~,
+      width~,
+      height~,
+      buffer~,
+      buffer_offset~,
+      bytes_per_row~,
+      rows_per_image~,
+    ) =>
+      native.copy_texture_to_buffer(
+        @webgpu.TexelCopyTextureInfo::new(
+          texture=self.copy_texture(texture, false),
+          mip_level~,
+          origin=@webgpu.Origin3D::new(x=origin.0, y=origin.1),
+          aspect=All,
+        ),
+        @webgpu.TexelCopyBufferInfo::new(
+          buffer=lookup(self.buffers, buffer, "buffer"),
+          layout=@webgpu.TexelCopyBufferLayout::new(
+            offset=buffer_offset,
+            bytes_per_row=stride(bytes_per_row),
+            rows_per_image=stride(rows_per_image),
+          ),
+        ),
+        @webgpu.Extent3D::new(width~, height~),
+      )
+    TextureToTexture(
+      source~,
+      source_mip_level~,
+      source_origin~,
+      destination~,
+      destination_mip_level~,
+      destination_origin~,
+      width~,
+      height~,
+    ) =>
+      native.copy_texture_to_texture(
+        @webgpu.TexelCopyTextureInfo::new(
+          texture=self.copy_texture(source, false),
+          mip_level=source_mip_level,
+          origin=@webgpu.Origin3D::new(x=source_origin.0, y=source_origin.1),
+          aspect=All,
+        ),
+        @webgpu.TexelCopyTextureInfo::new(
+          texture=self.copy_texture(destination, true),
+          mip_level=destination_mip_level,
+          origin=@webgpu.Origin3D::new(
+            x=destination_origin.0,
+            y=destination_origin.1,
+          ),
+          aspect=All,
+        ),
+        @webgpu.Extent3D::new(width~, height~),
+      )
+    ClearBuffer(buffer~, offset~, size~) =>
+      native.clear_buffer(
+        lookup(self.buffers, buffer, "buffer"),
+        offset,
+        size.unwrap_or(@webgpu.whole_size),
+      )
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_render_pass(
+  self,
+  encoder,
+  desc,
+) {
+  let recording = self.recording(encoder)
+  let colors = []
+  for attachment in desc.color_attachments {
+    match attachment {
+      None => colors.push(@webgpu.RenderPassColorAttachment::new())
+      Some(attachment) =>
+        colors.push(
+          @webgpu.RenderPassColorAttachment::new(
+            view=Some(self.resolve_view(attachment.view, true)),
+            resolve_target=match attachment.resolve_target {
+              Some(view) => Some(self.resolve_view(view, true))
+              None => None
+            },
+            load_op=load_op(attachment.load),
+            store_op=store_op(attachment.store),
+            clear_value=@webgpu.Color::new(
+              r=attachment.clear.r,
+              g=attachment.clear.g,
+              b=attachment.clear.b,
+              a=attachment.clear.a,
+            ),
+          ),
+        )
+    }
+  }
+  let depth_stencil_attachment = match desc.depth_stencil_attachment {
+    None => None
+    Some(attachment) => {
+      let format = self.view_formats
+        .get(attachment.view)
+        .unwrap_or(@gpu.Depth24PlusStencil8)
+      let view = self.resolve_view(attachment.view, true)
+      Some(
+        match (attachment.depth, attachment.stencil) {
+          (depth, stencil) =>
+            @webgpu.RenderPassDepthStencilAttachment::new(
+              view~,
+              depth_load_op=match depth {
+                Some(ops) => load_op(ops.load)
+                None => Undefined
+              },
+              depth_store_op=match depth {
+                Some(ops) => store_op(ops.store)
+                None => Undefined
+              },
+              depth_clear_value=match depth {
+                Some(ops) => ops.clear_value
+                None => 0.0
+              },
+              depth_read_only=depth is None && format.has_depth_aspect(),
+              stencil_load_op=match stencil {
+                Some(ops) => load_op(ops.load)
+                None => Undefined
+              },
+              stencil_store_op=match stencil {
+                Some(ops) => store_op(ops.store)
+                None => Undefined
+              },
+              stencil_clear_value=match stencil {
+                Some(ops) => ops.clear_value
+                None => 0
+              },
+              stencil_read_only=stencil is None && format.has_stencil_aspect(),
+            )
+        },
+      )
+    }
+  }
+  let timestamp_writes = match desc.timestamp_writes {
+    None => None
+    Some(writes) =>
+      Some(
+        @webgpu.PassTimestampWrites::new(
+          query_set=lookup(self.query_sets, writes.query_set, "query set"),
+          beginning_of_pass_write_index=writes.beginning_of_pass_write_index.unwrap_or(
+            @webgpu.query_set_index_undefined,
+          ),
+          end_of_pass_write_index=writes.end_of_pass_write_index.unwrap_or(
+            @webgpu.query_set_index_undefined,
+          ),
+        ),
+      )
+  }
+  let occlusion_query_set = match desc.occlusion_query_set {
+    None => None
+    Some(set) => Some(lookup(self.query_sets, set, "query set"))
+  }
+  recording.render = Some(
+    created(
+      recording.encoder.begin_render_pass(
+        @webgpu.RenderPassDescriptor::new(
+          label=label_of(desc.label),
+          color_attachments=colors,
+          depth_stencil_attachment~,
+          occlusion_query_set~,
+          timestamp_writes~,
+        ),
+      ),
+      "begin_render_pass",
+    ),
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn render_command(
+  self,
+  encoder,
+  command,
+) {
+  guard self.recording(encoder).render is Some(pass) else {
+    gpu_fail("no render pass is open on encoder \{encoder}")
+  }
+  match command {
+    SetPipeline(pipeline) =>
+      pass.set_pipeline(
+        lookup(self.render_pipelines, pipeline, "render pipeline"),
+      )
+    SetBindGroup(index~, group~, dynamic_offsets~) =>
+      pass.set_bind_group(index, Some(self.bind_group(group)), dynamic_offsets)
+    SetVertexBuffer(slot~, buffer~, offset~, size~) =>
+      pass.set_vertex_buffer(
+        slot,
+        Some(lookup(self.buffers, buffer, "buffer")),
+        offset,
+        size.unwrap_or(@webgpu.whole_size),
+      )
+    SetIndexBuffer(buffer~, format~, offset~, size~) =>
+      pass.set_index_buffer(
+        lookup(self.buffers, buffer, "buffer"),
+        index_format(format),
+        offset,
+        size.unwrap_or(@webgpu.whole_size),
+      )
+    Draw(vertex_count~, instance_count~, first_vertex~, first_instance~) =>
+      pass.draw(vertex_count, instance_count, first_vertex, first_instance)
+    DrawIndexed(
+      index_count~,
+      instance_count~,
+      first_index~,
+      base_vertex~,
+      first_instance~,
+    ) =>
+      pass.draw_indexed(
+        index_count, instance_count, first_index, base_vertex, first_instance,
+      )
+    DrawIndirect(buffer~, offset~, indexed~) => {
+      let buffer = lookup(self.buffers, buffer, "buffer")
+      if indexed {
+        pass.draw_indexed_indirect(buffer, offset)
+      } else {
+        pass.draw_indirect(buffer, offset)
+      }
+    }
+    SetViewport(x~, y~, width~, height~, min_depth~, max_depth~) =>
+      pass.set_viewport(x, y, width, height, min_depth, max_depth)
+    SetScissorRect(x~, y~, width~, height~) =>
+      pass.set_scissor_rect(x, y, width, height)
+    SetBlendConstant(color) =>
+      pass.set_blend_constant(
+        @webgpu.Color::new(r=color.r, g=color.g, b=color.b, a=color.a),
+      )
+    SetStencilReference(reference) => pass.set_stencil_reference(reference)
+    PushDebugGroup(label) => pass.push_debug_group(label)
+    PopDebugGroup => pass.pop_debug_group()
+    InsertDebugMarker(label) => pass.insert_debug_marker(label)
+    BeginOcclusionQuery(index) => pass.begin_occlusion_query(index)
+    EndOcclusionQuery => pass.end_occlusion_query()
+    other =>
+      gpu_fail("\{@gpu.command_label(other)} is not a render pass command")
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn end_render_pass(
+  self,
+  encoder,
+) {
+  let recording = self.recording(encoder)
+  guard recording.render is Some(pass) else {
+    gpu_fail("no render pass is open on encoder \{encoder}")
+  }
+  recording.render = None
+  pass.end()
+  pass.release()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_compute_pass(
+  self,
+  encoder,
+  desc,
+) {
+  let recording = self.recording(encoder)
+  let timestamp_writes = match desc.timestamp_writes {
+    None => None
+    Some(writes) =>
+      Some(
+        @webgpu.PassTimestampWrites::new(
+          query_set=lookup(self.query_sets, writes.query_set, "query set"),
+          beginning_of_pass_write_index=writes.beginning_of_pass_write_index.unwrap_or(
+            @webgpu.query_set_index_undefined,
+          ),
+          end_of_pass_write_index=writes.end_of_pass_write_index.unwrap_or(
+            @webgpu.query_set_index_undefined,
+          ),
+        ),
+      )
+  }
+  recording.compute = Some(
+    created(
+      recording.encoder.begin_compute_pass(
+        descriptor=@webgpu.ComputePassDescriptor::new(
+          label=label_of(desc.label),
+          timestamp_writes~,
+        ),
+      ),
+      "begin_compute_pass",
+    ),
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn compute_command(
+  self,
+  encoder,
+  command,
+) {
+  guard self.recording(encoder).compute is Some(pass) else {
+    gpu_fail("no compute pass is open on encoder \{encoder}")
+  }
+  match command {
+    SetPipeline(pipeline) =>
+      pass.set_pipeline(
+        lookup(self.compute_pipelines, pipeline, "compute pipeline"),
+      )
+    SetBindGroup(index~, group~, dynamic_offsets~) =>
+      pass.set_bind_group(index, Some(self.bind_group(group)), dynamic_offsets)
+    DispatchWorkgroups(x~, y~, z~) => pass.dispatch_workgroups(x, y, z)
+    DispatchWorkgroupsIndirect(buffer~, offset~) =>
+      pass.dispatch_workgroups_indirect(
+        lookup(self.buffers, buffer, "buffer"),
+        offset,
+      )
+    PushDebugGroup(label) => pass.push_debug_group(label)
+    PopDebugGroup => pass.pop_debug_group()
+    InsertDebugMarker(label) => pass.insert_debug_marker(label)
+    other =>
+      gpu_fail("\{@gpu.command_label(other)} is not a compute pass command")
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn end_compute_pass(
+  self,
+  encoder,
+) {
+  let recording = self.recording(encoder)
+  guard recording.compute is Some(pass) else {
+    gpu_fail("no compute pass is open on encoder \{encoder}")
+  }
+  recording.compute = None
+  pass.end()
+  pass.release()
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn resolve_query_set(
+  self,
+  encoder,
+  query_set,
+  first_query,
+  query_count,
+  destination,
+  destination_offset,
+) {
+  self.recording(encoder).encoder.resolve_query_set(
+    lookup(self.query_sets, query_set, "query set"),
+    first_query,
+    query_count,
+    lookup(self.buffers, destination, "buffer"),
+    destination_offset,
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn encoder_debug_marker(
+  self,
+  encoder,
+  marker,
+) {
+  let native = self.recording(encoder).encoder
+  match marker {
+    PushDebugGroup(label) => native.push_debug_group(label)
+    PopDebugGroup => native.pop_debug_group()
+    InsertDebugMarker(label) => native.insert_debug_marker(label)
+    other => gpu_fail("\{@gpu.command_label(other)} is not a debug marker")
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn finish_encoder(
+  self,
+  encoder,
+  command_buffer,
+) {
+  let recording = self.recording(encoder)
+  self.recording = None
+  let native = recording.encoder.finish(
+    descriptor=@webgpu.CommandBufferDescriptor::new(),
+  )
+  recording.encoder.release()
+  self.command_buffers[command_buffer] = created(
+    native, "CommandEncoder::finish",
+  )
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn queue_submit(
+  self,
+  command_buffers,
+  serial,
+) {
+  let natives = []
+  for handle in command_buffers {
+    if self.command_buffers.get(handle) is Some(native) {
+      self.command_buffers.remove(handle)
+      natives.push(native)
+    }
+  }
+  self.queue.submit(natives)
+  for native in natives {
+    native.release()
+  }
+  let completed = self.completed
+  let _ = self.queue.on_submitted_work_done(fn(_, _) {
+    if serial > completed.val {
+      completed.val = serial
+    }
+  })
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn completed_serial(self) {
+  self.completed.val
+}

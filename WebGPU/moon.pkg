@@ -1,0 +1,11 @@
+// Backend-independent WebGPU IR, state machine, command protocol, surface host
+// traits, fake executor, and typed W3C-style high-level API (zero FFI).
+import {
+  "moonbitlang/core/json",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "native+js"
+
+warnings = "-implicit_impl_as_method"

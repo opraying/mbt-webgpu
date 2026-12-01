@@ -1,0 +1,11 @@
+// Browser WebGPU executor (`BrowserExecutor`) implementing `@gpu.GpuExecutor`
+// over `opraying/js/WebGPU` (`navigator.gpu`, `js`-only).
+import {
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/js/WebGPU" @WebGPU,
+  "opraying/js/JsRuntime" @JsRuntime,
+}
+
+supported_targets = "js"
+
+warnings = "-implicit_impl_as_method"

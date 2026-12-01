@@ -1,0 +1,478 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 24cbc0c..319e6d4 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -72,9 +72,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "bit-set"
+-version = "0.9.1"
++version = "0.10.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "34ddef2995421ab6a5c779542c81ee77c115206f4ad9d5a8e05f4ff49716a3dd"
++checksum = "09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d"
+ dependencies = [
+  "bit-vec",
+ ]
+@@ -310,26 +310,6 @@ dependencies = [
+  "windows",
+ ]
+ 
+-[[package]]
+-name = "gpu-descriptor"
+-version = "0.3.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b89c83349105e3732062a895becfc71a8f921bb71ecbbdd8ff99263e3b53a0ca"
+-dependencies = [
+- "bitflags",
+- "gpu-descriptor-types",
+- "hashbrown 0.15.5",
+-]
+-
+-[[package]]
+-name = "gpu-descriptor-types"
+-version = "0.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fdf242682df893b86f33a73828fb09ca4b2d3bb6cc95249707fc684d27484b91"
+-dependencies = [
+- "bitflags",
+-]
+-
+ [[package]]
+ name = "half"
+ version = "2.7.1"
+@@ -361,8 +341,6 @@ dependencies = [
+  "allocator-api2",
+  "equivalent",
+  "foldhash 0.2.0",
+- "serde",
+- "serde_core",
+ ]
+ 
+ [[package]]
+@@ -370,12 +348,11 @@ name = "hashbrown"
+ version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+-
+-[[package]]
+-name = "hexf-parse"
+-version = "0.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
++dependencies = [
++ "foldhash 0.2.0",
++ "serde",
++ "serde_core",
++]
+ 
+ [[package]]
+ name = "indexmap"
+@@ -527,9 +504,9 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+ 
+ [[package]]
+ name = "naga"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b2bf919621e7975acb27d881bae2fb993e0d45c8e0446e85e6272971e00dc8df"
++checksum = "a616d2fb8c89516ac2723a581f69d6c18576046bed761bd6b305e5618e6ae130"
+ dependencies = [
+  "arrayvec",
+  "bit-set",
+@@ -538,11 +515,11 @@ dependencies = [
+  "cfg_aliases",
+  "codespan-reporting",
+  "half",
+- "hashbrown 0.16.1",
+- "hexf-parse",
++ "hashbrown 0.17.1",
+  "indexmap",
+  "libm",
+  "log",
++ "naga-types",
+  "num-traits",
+  "once_cell",
+  "petgraph",
+@@ -554,6 +531,19 @@ dependencies = [
+  "unicode-ident",
+ ]
+ 
++[[package]]
++name = "naga-types"
++version = "30.0.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "590afbf58a6f4f62873cd5cff4468061844bafa1cdf399cc954537c22d768d49"
++dependencies = [
++ "hashbrown 0.17.1",
++ "indexmap",
++ "rustc-hash 1.1.0",
++ "serde",
++ "thiserror",
++]
++
+ [[package]]
+ name = "ndk-sys"
+ version = "0.6.0+11769913"
+@@ -603,6 +593,18 @@ dependencies = [
+  "objc2",
+ ]
+ 
++[[package]]
++name = "objc2-core-graphics"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
++dependencies = [
++ "dispatch2",
++ "objc2",
++ "objc2-core-foundation",
++ "objc2-io-surface",
++]
++
+ [[package]]
+ name = "objc2-encode"
+ version = "4.1.0"
+@@ -620,6 +622,17 @@ dependencies = [
+  "objc2-core-foundation",
+ ]
+ 
++[[package]]
++name = "objc2-io-surface"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
++dependencies = [
++ "bitflags",
++ "objc2",
++ "objc2-core-foundation",
++]
++
+ [[package]]
+ name = "objc2-metal"
+ version = "0.3.2"
+@@ -641,6 +654,7 @@ dependencies = [
+  "bitflags",
+  "objc2",
+  "objc2-core-foundation",
++ "objc2-core-graphics",
+  "objc2-foundation",
+  "objc2-metal",
+ ]
+@@ -928,6 +942,12 @@ dependencies = [
+  "bitflags",
+ ]
+ 
++[[package]]
++name = "static_assertions"
++version = "1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
++
+ [[package]]
+ name = "syn"
+ version = "2.0.119"
+@@ -1063,9 +1083,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "wgpu-core"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2f519832254e56965a9940c4af57dcb75f702b6f6fa4a0b172f685395843a4d7"
++checksum = "14c018fce9b6270aa203c2fdd56f3cce996713534bd757e4ea58c8560b121f14"
+ dependencies = [
+  "arrayvec",
+  "bit-set",
+@@ -1074,11 +1094,12 @@ dependencies = [
+  "bytemuck",
+  "cfg_aliases",
+  "document-features",
+- "hashbrown 0.16.1",
++ "hashbrown 0.17.1",
+  "indexmap",
+  "log",
+  "macro_rules_attribute",
+  "naga",
++ "naga-types",
+  "once_cell",
+  "parking_lot",
+  "profiling",
+@@ -1097,36 +1118,36 @@ dependencies = [
+ 
+ [[package]]
+ name = "wgpu-core-deps-apple"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f5e39e26c4c0e07589e67d18546cf79ff45383659fc72fca4dd293358a0347f3"
++checksum = "061f3d319a40d39d00b1ecc2c33b89fe21d4e6fe01859df3500a3a8ecccd6b68"
+ dependencies = [
+  "wgpu-hal",
+ ]
+ 
+ [[package]]
+ name = "wgpu-core-deps-emscripten"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "01e09be551dc939498bdd5f6b2c66e55ab275dad25825267a08605a80fc9f0af"
++checksum = "d98b86cf4abf524a902dd35f18ca6a3f08fc2ae9847c8f10b48e30491b1f0b86"
+ dependencies = [
+  "wgpu-hal",
+ ]
+ 
+ [[package]]
+ name = "wgpu-core-deps-windows-linux-android"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4e592c1bbef6ad047647ae6e666ebd8cee7a32bb4544d9700ec96cbf73230257"
++checksum = "7586165fd5f6d881cb9ce4bb71f40d6caab2c0f1837e3fc1d9788a197fb6004f"
+ dependencies = [
+  "wgpu-hal",
+ ]
+ 
+ [[package]]
+ name = "wgpu-hal"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "97ace1c17727311c22a46e4e3faf56ea6de81af99dcc839bdfb54857b94d448d"
++checksum = "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58"
+ dependencies = [
+  "android_system_properties",
+  "arrayvec",
+@@ -1140,17 +1161,18 @@ dependencies = [
+  "glow",
+  "glutin_wgl_sys",
+  "gpu-allocator",
+- "gpu-descriptor",
+- "hashbrown 0.16.1",
++ "hashbrown 0.17.1",
+  "js-sys",
+  "khronos-egl",
+  "libc",
+  "libloading",
+  "log",
+  "naga",
++ "naga-types",
+  "ndk-sys",
+  "objc2",
+  "objc2-core-foundation",
++ "objc2-core-graphics",
+  "objc2-foundation",
+  "objc2-metal",
+  "objc2-quartz-core",
+@@ -1163,6 +1185,7 @@ dependencies = [
+  "raw-window-metal",
+  "renderdoc-sys",
+  "smallvec",
++ "static_assertions",
+  "thiserror",
+  "wasm-bindgen",
+  "wayland-sys",
+@@ -1176,9 +1199,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "wgpu-naga-bridge"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "95226013f547544b223281cd16a4fb549aa9dcb562adbda0faae4c73ffbbc161"
++checksum = "d2f62e73117bb7a62bfd9c5a5841438a823f6566c6442a808ee269d2d055c081"
+ dependencies = [
+  "naga",
+  "wgpu-types",
+@@ -1205,16 +1228,18 @@ dependencies = [
+ 
+ [[package]]
+ name = "wgpu-types"
+-version = "29.0.4"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "84bf84cd9ca8ca45e2b223a3868f1adf9bfc0c66aeac212e76ee7e40fdadf8f5"
++checksum = "99dad6f1fbdbbdb4c278a6508b059d44688f5cebddf78d005a46a31340269286"
+ dependencies = [
+  "bitflags",
+  "bytemuck",
+  "js-sys",
+  "log",
++ "naga-types",
+  "raw-window-handle",
+  "serde",
++ "static_assertions",
+  "web-sys",
+ ]
+ 
+diff --git a/Cargo.toml b/Cargo.toml
+index 2cbdd39..54c79cb 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -24,19 +24,19 @@ resolver = "2"
+ 
+ [workspace.dependencies.wgc]
+ package = "wgpu-core"
+-version = "29.0.1"
++version = "30.0.1"
+ 
+ [workspace.dependencies.wgt]
+ package = "wgpu-types"
+-version = "29.0.1"
++version = "30.0.1"
+ 
+ [workspace.dependencies.hal]
+ package = "wgpu-hal"
+-version = "29.0.1"
++version = "30.0.1"
+ 
+ [workspace.dependencies.naga]
+ package = "naga"
+-version = "29.0.1"
++version = "30.0.1"
+ 
+ [lib]
+ crate-type = ["cdylib", "staticlib"]
+diff --git a/src/conv.rs b/src/conv.rs
+index 5fd1a56..a108d77 100644
+--- a/src/conv.rs
++++ b/src/conv.rs
+@@ -1977,6 +1977,7 @@ pub fn map_surface_configuration(
+         present_mode: map_present_mode(config.presentMode).unwrap_or(wgt::PresentMode::Fifo),
+         alpha_mode: map_composite_alpha_mode(config.alphaMode)
+             .expect("invalid alpha mode for surface configuration"),
++        color_space: wgt::SurfaceColorSpace::Auto,
+         view_formats: make_slice(config.viewFormats, config.viewFormatCount)
+             .iter()
+             .map(|f| map_texture_format(*f).expect("invalid view format for surface configuration"))
+@@ -2066,6 +2067,8 @@ pub fn map_shader_runtime_checks(
+         mesh_shader_primitive_indices_clamp: (value
+             & native::WGPUShaderRuntimeChecks_MeshShaderPrimitiveIndicesClamp)
+             != 0,
++        // wgpu.h has no flag for this yet; keep the guard.
++        int_div_checks: true,
+     }
+ }
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index e725738..c54148c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1250,8 +1250,8 @@ pub unsafe extern "C" fn wgpuCommandEncoderBeginRenderPass(
+                 })
+                 .collect(),
+         ),
+-        depth_stencil_attachment: depth_stencil_attachment.as_ref(),
+-        timestamp_writes: timestamp_writes.as_ref(),
++        depth_stencil_attachment,
++        timestamp_writes,
+         occlusion_query_set: descriptor.occlusionQuerySet.as_ref().map(|v| v.id),
+         multiview_mask: None,
+     };
+@@ -2193,15 +2193,14 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderBundleEncoder(
+         multiview: None,
+     };
+ 
+-    match wgc::command::RenderBundleEncoder::new(&desc, device_id) {
+-        Ok(encoder) => Arc::into_raw(Arc::new(WGPURenderBundleEncoderImpl {
+-            context: context.clone(),
+-            encoder: Box::into_raw(Box::new(Some(Box::into_raw(Box::new(encoder))))),
+-        })),
+-        Err(cause) => {
+-            handle_error_fatal(cause, "wgpuDeviceCreateRenderBundleEncoder");
+-        }
++    let (encoder, error) = context.device_create_render_bundle_encoder(device_id, &desc);
++    if let Some(cause) = error {
++        handle_error_fatal(cause, "wgpuDeviceCreateRenderBundleEncoder");
+     }
++    Arc::into_raw(Arc::new(WGPURenderBundleEncoderImpl {
++        context: context.clone(),
++        encoder: Box::into_raw(Box::new(Some(Box::into_raw(encoder)))),
++    }))
+ }
+ 
+ #[no_mangle]
+@@ -2243,7 +2242,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
+             buffers: Cow::Owned(
+                 make_slice(descriptor.vertex.buffers, descriptor.vertex.bufferCount)
+                     .iter()
+-                    .map(|buffer| wgc::pipeline::VertexBufferLayout {
++                    .map(|buffer| Some(wgc::pipeline::VertexBufferLayout {
+                         array_stride: buffer.arrayStride,
+                         step_mode: match buffer.stepMode {
+                             native::WGPUVertexStepMode_Undefined if buffer.attributeCount > 0 => {
+@@ -2251,9 +2250,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
+                             }
+                             native::WGPUVertexStepMode_Vertex => wgt::VertexStepMode::Vertex,
+                             native::WGPUVertexStepMode_Instance => wgt::VertexStepMode::Instance,
+-                            | native::WGPUVertexStepMode_Undefined => {
+-                                panic!("Unused vertex buffers are currently not supported in vertex buffer layout. Instead, use a vertex buffer with no attributes and a defined vertex step mode.")
+-                            }
++                            native::WGPUVertexStepMode_Undefined => return None,
+                             _ => panic!("invalid vertex step mode for vertex buffer layout"),
+                         },
+                         attributes: Cow::Owned(
+@@ -2267,7 +2264,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
+                                 })
+                                 .collect(),
+                         ),
+-                    })
++                    }))
+                     .collect(),
+             ),
+         },
+@@ -2871,6 +2868,7 @@ pub unsafe extern "C" fn wgpuInstanceRequestAdapter(
+                 },
+                 force_fallback_adapter: options.forceFallbackAdapter != 0,
+                 compatible_surface: options.compatibleSurface.as_ref().map(|surface| surface.id),
++                apply_limit_buckets: false,
+             },
+             match options.backendType {
+                 native::WGPUBackendType_Undefined => wgt::Backends::all(),
+@@ -2951,7 +2949,7 @@ pub unsafe extern "C" fn wgpuInstanceEnumerateAdapters(
+         None => wgt::Backends::all(),
+     };
+ 
+-    let result = context.enumerate_adapters(inputs);
++    let result = context.enumerate_adapters(inputs, false);
+     let count = result.len();
+ 
+     if !adapters.is_null() {
+@@ -3297,7 +3295,7 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderFinish(
+     let context = &bundle.context;
+     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
+     let encoder = encoder.take().expect("invalid render bundle");
+-    let encoder = Box::from_raw(encoder);
++    let mut encoder = Box::from_raw(encoder);
+ 
+     let desc = match descriptor {
+         Some(descriptor) => wgt::RenderBundleDescriptor {
+@@ -3306,7 +3304,7 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderFinish(
+         None => wgt::RenderBundleDescriptor::default(),
+     };
+ 
+-    let (render_bundle_id, error) = context.render_bundle_encoder_finish(*encoder, &desc, None);
++    let (render_bundle_id, error) = context.render_bundle_encoder_finish(&mut encoder, &desc, None);
+     if let Some(cause) = error {
+         handle_error_fatal(cause, "wgpuRenderBundleEncoderFinish");
+     }
+@@ -3437,8 +3435,7 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderSetVertexBuffer(
+     size: u64,
+ ) {
+     let bundle = bundle.as_ref().expect("invalid render bundle");
+-    // TODO: as per webgpu.h buffer is nullable
+-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
++    let buffer_id = buffer.as_ref().map(|buffer| buffer.id);
+     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
+     let encoder = encoder.expect("invalid render bundle");
+     let encoder = encoder.as_mut().unwrap();
+@@ -3892,8 +3889,7 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderSetVertexBuffer(
+     size: u64,
+ ) {
+     let pass = pass.as_ref().expect("invalid render pass");
+-    // TODO: as per webgpu.h buffer is nullable
+-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
++    let buffer_id = buffer.as_ref().map(|buffer| buffer.id);
+     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
+ 
+     match pass.context.render_pass_set_vertex_buffer(

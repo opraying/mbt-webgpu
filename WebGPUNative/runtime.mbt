@@ -1,0 +1,189 @@
+///|
+/// One guest's WebGPU: the backend-free [@gpu.GpuState], the executor that
+/// owns the device, and the platform surface host regions present to.
+pub struct WgpuRuntime {
+  priv state : @gpu.GpuState
+  priv executor : WgpuExecutor
+}
+
+///|
+/// Creates the instance, adapter, device and queue. Fails when the platform
+/// has no adapter or device.
+pub fn[H : @gpu.GpuSurfaceHost] WgpuRuntime::new(host : H) -> WgpuRuntime raise {
+  let executor = WgpuExecutor::new(host=host as &@gpu.GpuSurfaceHost)
+  let state = @gpu.GpuState::new()
+  // A Metal layer takes bgra8unorm, not rgba8unorm: a canvas in the preferred
+  // format renders straight into the surface.
+  if executor.facts.backend == "metal" {
+    state.set_canvas_format(BGRA8Unorm)
+  }
+  { state, executor, }
+}
+
+///|
+/// Device pixels per layout point. Existing node-bound regions are resized
+/// to that scale; offscreen regions keep their buckets.
+pub fn WgpuRuntime::set_density(self : WgpuRuntime, density : UInt32) -> Unit {
+  self.state.set_density(self.executor, density)
+}
+
+///|
+/// One `Gpu.dispatch(op, args, bytes?)` call.
+pub fn WgpuRuntime::dispatch(
+  self : WgpuRuntime,
+  op : String,
+  args : String,
+  bytes : BytesView,
+) -> @gpu.DispatchReply {
+  if self.executor.released {
+    return Str(@gpu.error_json("gpu.\{op}: the GPU runtime was destroyed"))
+  }
+  @gpu.dispatch(self.state, self.executor, op, args, bytes)
+}
+
+///|
+/// The frame boundary: one submission of the frame's deferred command
+/// buffers, then every surface region is presented and its frame views
+/// dropped.
+pub fn WgpuRuntime::end_frame(self : WgpuRuntime) -> Unit {
+  if self.executor.released {
+    return
+  }
+  self.state.flush_deferred(self.executor)
+  self.executor.present_frame()
+  @webgpu.drain_callbacks() |> ignore
+}
+
+///|
+/// How each node region reaches its view, ascending by handle, as
+/// `<handle>:node=<id>:<w>x<h>:<path>`: `direct` draws into the acquired
+/// surface texture, `copy` renders offscreen and `end_frame` copies it in,
+/// `readback` hands the host pixels, `pending` has no surface yet. A
+/// `-occluded` suffix: the surface handed out no texture on the last
+/// acquire (window not visible), so that frame was not presented.
+/// Offscreen regions are left out.
+pub fn WgpuRuntime::region_paths(self : WgpuRuntime) -> Array[String] {
+  let handles = self.executor.regions.keys().collect()
+  handles.sort()
+  let out = []
+  for region in handles {
+    guard self.executor.regions.get(region) is Some(slot) else { continue }
+    guard slot.target is Surface(node_id~) else { continue }
+    let path = match slot.surface {
+      Some(surface) => {
+        let path = if surface.direct && slot.texture is None {
+          "direct"
+        } else {
+          "copy"
+        }
+        if surface.occluded {
+          path + "-occluded"
+        } else {
+          path
+        }
+      }
+      None => if slot.readback { "readback" } else { "pending" }
+    }
+    out.push("\{region}:node=\{node_id}:\{slot.width}x\{slot.height}:\{path}")
+  }
+  out
+}
+
+///|
+/// Submit what is pending, release every native object, then the device.
+pub fn WgpuRuntime::destroy(self : WgpuRuntime) -> Unit {
+  if self.executor.released {
+    return
+  }
+  self.state.submit_pending(self.executor)
+  self.executor.release_all()
+}
+
+///|
+/// Release every native wgpu resource owned by this executor, then the device.
+pub fn WgpuExecutor::destroy(self : WgpuExecutor) -> Unit {
+  if self.released {
+    return
+  }
+  self.release_all()
+}
+
+///|
+fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
+  self.released = true
+  self.abandon_recording()
+  for region in self.regions.keys().collect() {
+    self.release_region(region)
+  }
+  for _, native in self.frame_views {
+    native.release()
+  }
+  self.frame_views.clear()
+  for id in self.maps.keys().collect() {
+    @gpu.GpuExecutor::map_read_cancel(self, id)
+  }
+  for _, slot in self.views {
+    if slot is Native(native) {
+      native.release()
+    }
+  }
+  self.views.clear()
+  for _, buffer in self.buffers {
+    buffer.destroy()
+    buffer.release()
+  }
+  self.buffers.clear()
+  for _, entry in self.textures {
+    entry.0.destroy()
+    entry.0.release()
+  }
+  self.textures.clear()
+  for _, sampler in self.samplers {
+    sampler.release()
+  }
+  self.samplers.clear()
+  for _, module_ in self.shaders {
+    module_.release()
+  }
+  self.shaders.clear()
+  for _, group in self.bind_groups {
+    group.release()
+  }
+  self.bind_groups.clear()
+  self.surface_groups.clear()
+  for _, layout in self.bind_group_layouts {
+    layout.release()
+  }
+  self.bind_group_layouts.clear()
+  for _, layout in self.pipeline_layouts {
+    layout.release()
+  }
+  self.pipeline_layouts.clear()
+  for _, pipeline in self.render_pipelines {
+    pipeline.release()
+  }
+  self.render_pipelines.clear()
+  for _, pipeline in self.compute_pipelines {
+    pipeline.release()
+  }
+  self.compute_pipelines.clear()
+  for _, set in self.query_sets {
+    set.destroy()
+    set.release()
+  }
+  self.query_sets.clear()
+  for _, buffer in self.command_buffers {
+    buffer.release()
+  }
+  self.command_buffers.clear()
+  for _, blit in self.blits {
+    blit.0.release()
+    blit.1.release()
+  }
+  self.blits.clear()
+  let _ = self.device.poll(true)
+  self.queue.release()
+  self.device.release()
+  self.adapter.release()
+  self.instance.release()
+}

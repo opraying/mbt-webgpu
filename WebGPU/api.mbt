@@ -1,0 +1,947 @@
+///|
+/// - **Overlay**: higher-order
+///
+/// Ergonomic W3C-style typed MoonBit API over `&GpuExecutor` (zero FFI; works
+/// identically on `WgpuExecutor`, `BrowserExecutor`, and `FakeExecutor`).
+
+///|
+/// Returns the `opraying/webgpu` module version string.
+pub fn version() -> String {
+  "0.1.0"
+}
+
+///|
+/// `GPUBufferUsage.MAP_READ` (`0x0001`).
+pub const BUFFER_USAGE_MAP_READ : UInt32 = 0x0001U
+
+///|
+/// `GPUBufferUsage.MAP_WRITE` (`0x0002`).
+pub const BUFFER_USAGE_MAP_WRITE : UInt32 = 0x0002U
+
+///|
+/// `GPUBufferUsage.COPY_SRC` (`0x0004`).
+pub const BUFFER_USAGE_COPY_SRC : UInt32 = 0x0004U
+
+///|
+/// `GPUBufferUsage.COPY_DST` (`0x0008`).
+pub const BUFFER_USAGE_COPY_DST : UInt32 = 0x0008U
+
+///|
+/// `GPUBufferUsage.INDEX` (`0x0010`).
+pub const BUFFER_USAGE_INDEX : UInt32 = 0x0010U
+
+///|
+/// `GPUBufferUsage.VERTEX` (`0x0020`).
+pub const BUFFER_USAGE_VERTEX : UInt32 = 0x0020U
+
+///|
+/// `GPUBufferUsage.UNIFORM` (`0x0040`).
+pub const BUFFER_USAGE_UNIFORM : UInt32 = 0x0040U
+
+///|
+/// `GPUBufferUsage.STORAGE` (`0x0080`).
+pub const BUFFER_USAGE_STORAGE : UInt32 = 0x0080U
+
+///|
+/// `GPUBufferUsage.INDIRECT` (`0x0100`).
+pub const BUFFER_USAGE_INDIRECT : UInt32 = 0x0100U
+
+///|
+/// `GPUBufferUsage.QUERY_RESOLVE` (`0x0200`).
+pub const BUFFER_USAGE_QUERY_RESOLVE : UInt32 = 0x0200U
+
+///|
+/// `GPUTextureUsage.COPY_SRC` (`0x01`).
+pub const TEXTURE_USAGE_COPY_SRC : UInt32 = 0x01U
+
+///|
+/// `GPUTextureUsage.COPY_DST` (`0x02`).
+pub const TEXTURE_USAGE_COPY_DST : UInt32 = 0x02U
+
+///|
+/// `GPUTextureUsage.TEXTURE_BINDING` (`0x04`).
+pub const TEXTURE_USAGE_TEXTURE_BINDING : UInt32 = 0x04U
+
+///|
+/// `GPUTextureUsage.STORAGE_BINDING` (`0x08`).
+pub const TEXTURE_USAGE_STORAGE_BINDING : UInt32 = 0x08U
+
+///|
+/// `GPUTextureUsage.RENDER_ATTACHMENT` (`0x10`).
+pub const TEXTURE_USAGE_RENDER_ATTACHMENT : UInt32 = 0x10U
+
+///|
+/// `GPUShaderStage.VERTEX` (`0x1`).
+pub const SHADER_STAGE_VERTEX : UInt32 = 0x1U
+
+///|
+/// `GPUShaderStage.FRAGMENT` (`0x2`).
+pub const SHADER_STAGE_FRAGMENT : UInt32 = 0x2U
+
+///|
+/// `GPUShaderStage.COMPUTE` (`0x4`).
+pub const SHADER_STAGE_COMPUTE : UInt32 = 0x4U
+
+///|
+/// Entry point wrapping a `&GpuExecutor` (analogous to `navigator.gpu`).
+pub struct GpuContext {
+  device : GpuDevice
+}
+
+///|
+/// Create a high-level `GpuContext` backed by any `&GpuExecutor`.
+pub fn GpuContext::new(executor : &GpuExecutor) -> GpuContext {
+  { device: GpuDevice::new(executor), }
+}
+
+///|
+/// Obtain the `GpuDevice` owned by this context.
+pub fn GpuContext::device(self : GpuContext) -> GpuDevice {
+  self.device
+}
+
+///|
+/// Query adapter/device backend facts, features, and limits.
+pub fn GpuContext::facts(self : GpuContext) -> DeviceFacts {
+  self.device.facts()
+}
+
+///|
+/// Perform a non-blocking poll of the underlying GPU device.
+pub fn GpuContext::poll(self : GpuContext) -> Unit {
+  self.device.poll()
+}
+
+///|
+/// Drain uncaptured device errors accumulated since the last call.
+pub fn GpuContext::take_uncaptured_errors(
+  self : GpuContext,
+) -> Array[GpuErrorReport] {
+  self.device.take_uncaptured_errors()
+}
+
+///|
+/// High-level typed WebGPU device over `&GpuExecutor`.
+pub struct GpuDevice {
+  executor : &GpuExecutor
+  mut next_handle : UInt32
+  mut submit_serial : UInt64
+}
+
+///|
+/// Create a `GpuDevice` wrapping `executor`.
+pub fn GpuDevice::new(executor : &GpuExecutor) -> GpuDevice {
+  { executor, next_handle: 1U, submit_serial: 0UL, }
+}
+
+///|
+fn GpuDevice::alloc_handle(self : GpuDevice) -> UInt32 {
+  let h = self.next_handle
+  self.next_handle = h + 1U
+  h
+}
+
+///|
+/// Query adapter/device facts, features, and limits.
+pub fn GpuDevice::facts(self : GpuDevice) -> DeviceFacts {
+  self.executor.device_facts()
+}
+
+///|
+/// Poll the underlying device for completed work and callbacks.
+pub fn GpuDevice::poll(self : GpuDevice) -> Unit {
+  self.executor.poll()
+}
+
+///|
+/// Drain uncaptured errors reported by the device.
+pub fn GpuDevice::take_uncaptured_errors(
+  self : GpuDevice,
+) -> Array[GpuErrorReport] {
+  self.executor.take_uncaptured_errors()
+}
+
+///|
+/// Typed GPU buffer handle.
+pub struct GpuBuffer {
+  device : GpuDevice
+  handle : UInt32
+  size : UInt64
+  usage : UInt32
+}
+
+///|
+/// Typed GPU texture handle.
+pub struct GpuTexture {
+  device : GpuDevice
+  handle : UInt32
+  width : UInt32
+  height : UInt32
+  format : TextureFormat
+}
+
+///|
+/// Typed GPU texture view handle.
+pub struct GpuTextureView {
+  device : GpuDevice
+  handle : UInt32
+}
+
+///|
+/// Typed GPU sampler handle.
+pub struct GpuSampler {
+  handle : UInt32
+}
+
+///|
+/// Typed WGSL shader module handle.
+pub struct GpuShaderModule {
+  device : GpuDevice
+  handle : UInt32
+}
+
+///|
+/// Typed bind group layout handle.
+pub struct GpuBindGroupLayout {
+  handle : UInt32
+}
+
+///|
+/// Typed pipeline layout handle.
+pub struct GpuPipelineLayout {
+  handle : UInt32
+}
+
+///|
+/// Typed bind group handle.
+pub struct GpuBindGroup {
+  handle : UInt32
+}
+
+///|
+/// Typed render pipeline handle.
+pub struct GpuRenderPipeline {
+  handle : UInt32
+}
+
+///|
+/// Typed compute pipeline handle.
+pub struct GpuComputePipeline {
+  handle : UInt32
+}
+
+///|
+/// Finished GPU command buffer ready for `GpuDevice::submit`.
+pub struct GpuCommandBuffer {
+  handle : UInt32
+}
+
+///|
+/// Active GPU command encoder for recording passes and copies.
+pub struct GpuCommandEncoder {
+  device : GpuDevice
+  handle : UInt32
+}
+
+///|
+/// Active render pass encoder.
+pub struct GpuRenderPass {
+  device : GpuDevice
+  encoder : UInt32
+}
+
+///|
+/// Active compute pass encoder.
+pub struct GpuComputePass {
+  device : GpuDevice
+  encoder : UInt32
+}
+
+///|
+/// Create a GPU buffer. `MAP_READ` and `MAP_WRITE` flags are translated to
+/// `COPY_SRC` / `COPY_DST` for executor-managed staging transfers.
+pub fn GpuDevice::create_buffer(
+  self : GpuDevice,
+  size~ : UInt64,
+  usage~ : UInt32,
+  label? : String,
+) -> GpuBuffer raise GpuError {
+  let mut translated = usage
+  if (translated & BUFFER_USAGE_MAP_READ) != 0U {
+    translated = (translated & BUFFER_USAGE_MAP_READ.lnot()) |
+      BUFFER_USAGE_COPY_SRC
+  }
+  if (translated & BUFFER_USAGE_MAP_WRITE) != 0U {
+    translated = (translated & BUFFER_USAGE_MAP_WRITE.lnot()) |
+      BUFFER_USAGE_COPY_DST
+  }
+  let handle = self.alloc_handle()
+  self.executor.create_buffer(handle, { label, size, usage: translated, })
+  { device: self, handle, size, usage: translated, }
+}
+
+///|
+/// Write `data` into `buffer` starting at `offset` via the device queue.
+pub fn GpuDevice::write_buffer(
+  self : GpuDevice,
+  buffer : GpuBuffer,
+  data : BytesView,
+  offset~ : UInt64 = 0UL,
+) -> Unit raise GpuError {
+  self.executor.write_buffer(buffer.handle, offset, data)
+}
+
+///|
+/// Blocking readback of `size` bytes (defaults to remaining buffer length) from
+/// `buffer` starting at `offset`.
+pub fn GpuDevice::read_buffer(
+  self : GpuDevice,
+  buffer : GpuBuffer,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Bytes raise GpuError {
+  let len = match size {
+    Some(n) => n
+    None => buffer.size - offset
+  }
+  self.executor.read_buffer(buffer.handle, offset, len)
+}
+
+///|
+/// Create a 2D/1D/3D GPU texture.
+pub fn GpuDevice::create_texture(
+  self : GpuDevice,
+  width~ : UInt32,
+  height~ : UInt32,
+  format~ : TextureFormat,
+  usage~ : UInt32,
+  depth_or_array_layers~ : UInt32 = 1U,
+  dimension~ : TextureDimension = D2,
+  mip_level_count~ : UInt32 = 1U,
+  sample_count~ : UInt32 = 1U,
+  view_formats~ : ArrayView[TextureFormat] = [],
+  label? : String,
+) -> GpuTexture raise GpuError {
+  let handle = self.alloc_handle()
+  self.executor.create_texture(handle, {
+    label,
+    width,
+    height,
+    depth_or_array_layers,
+    dimension,
+    mip_level_count,
+    sample_count,
+    format,
+    usage,
+    view_formats: view_formats.to_owned(),
+  })
+  { device: self, handle, width, height, format, }
+}
+
+///|
+/// Upload pixel data to a texture via the device queue.
+pub fn GpuDevice::write_texture(
+  self : GpuDevice,
+  texture : GpuTexture,
+  data : BytesView,
+  bytes_per_row~ : UInt32,
+  width? : UInt32,
+  height? : UInt32,
+  mip_level~ : UInt32 = 0U,
+  x~ : UInt32 = 0U,
+  y~ : UInt32 = 0U,
+) -> Unit raise GpuError {
+  self.executor.write_texture(
+    {
+      texture: texture.handle,
+      mip_level,
+      x,
+      y,
+      bytes_per_row,
+      width: width.unwrap_or(texture.width),
+      height: height.unwrap_or(texture.height),
+    },
+    data,
+  )
+}
+
+///|
+/// Read back tightly packed RGBA8 pixels from `texture`.
+pub fn GpuDevice::read_texture_rgba8(
+  self : GpuDevice,
+  texture : GpuTexture,
+) -> Bytes raise GpuError {
+  self.executor.read_texture_rgba8(
+    texture.handle,
+    texture.width,
+    texture.height,
+  )
+}
+
+///|
+/// Create a GPU sampler.
+pub fn GpuDevice::create_sampler(
+  self : GpuDevice,
+  address_mode_u~ : AddressMode = ClampToEdge,
+  address_mode_v~ : AddressMode = ClampToEdge,
+  address_mode_w~ : AddressMode = ClampToEdge,
+  mag_filter~ : FilterMode = Nearest,
+  min_filter~ : FilterMode = Nearest,
+  mipmap_filter~ : MipmapFilterMode = Nearest,
+  lod_min_clamp~ : Float = 0.0,
+  lod_max_clamp~ : Float = 32.0,
+  compare? : CompareFunction,
+  max_anisotropy~ : UInt32 = 1U,
+  label? : String,
+) -> GpuSampler raise GpuError {
+  let handle = self.alloc_handle()
+  self.executor.create_sampler(handle, {
+    label,
+    address_mode_u,
+    address_mode_v,
+    address_mode_w,
+    mag_filter,
+    min_filter,
+    mipmap_filter,
+    lod_min_clamp,
+    lod_max_clamp,
+    compare,
+    max_anisotropy,
+  })
+  { handle, }
+}
+
+///|
+/// Compile a WGSL shader module.
+pub fn GpuDevice::create_shader_module(
+  self : GpuDevice,
+  code : String,
+  label? : String,
+) -> GpuShaderModule raise GpuError {
+  let handle = self.alloc_handle()
+  self.executor.create_shader(handle, label, code)
+  { device: self, handle, }
+}
+
+///|
+/// Create a bind group layout from binding entries.
+pub fn GpuDevice::create_bind_group_layout(
+  self : GpuDevice,
+  entries : ArrayView[BindGroupLayoutEntry],
+  label? : String,
+) -> GpuBindGroupLayout raise GpuError {
+  let handle = self.alloc_handle()
+  self.executor.create_bind_group_layout(handle, {
+    label,
+    entries: entries.to_owned(),
+  })
+  { handle, }
+}
+
+///|
+/// Create a pipeline layout from bind group layouts.
+pub fn GpuDevice::create_pipeline_layout(
+  self : GpuDevice,
+  bind_group_layouts : ArrayView[GpuBindGroupLayout],
+  label? : String,
+) -> GpuPipelineLayout raise GpuError {
+  let handle = self.alloc_handle()
+  let ids : Array[UInt32] = []
+  for bgl in bind_group_layouts {
+    ids.push(bgl.handle)
+  }
+  self.executor.create_pipeline_layout(handle, {
+    label,
+    bind_group_layouts: ids,
+  })
+  { handle, }
+}
+
+///|
+/// Create a bind group matching `layout`.
+pub fn GpuDevice::create_bind_group(
+  self : GpuDevice,
+  layout : GpuBindGroupLayout,
+  entries : ArrayView[BindGroupEntry],
+  label? : String,
+) -> GpuBindGroup raise GpuError {
+  let handle = self.alloc_handle()
+  self.executor.create_bind_group(handle, {
+    label,
+    layout: layout.handle,
+    entries: entries.to_owned(),
+  })
+  { handle, }
+}
+
+///|
+/// Create a render pipeline.
+pub fn GpuDevice::create_render_pipeline(
+  self : GpuDevice,
+  layout : GpuPipelineLayout,
+  vertex_module : GpuShaderModule,
+  vertex_entry_point~ : String = "vs",
+  fragment_module? : GpuShaderModule,
+  fragment_entry_point~ : String = "fs",
+  targets~ : ArrayView[ColorTargetState?] = [],
+  vertex_buffers~ : ArrayView[VertexBufferLayout] = [],
+  topology~ : PrimitiveTopology = TriangleList,
+  strip_index_format? : IndexFormat,
+  front_face~ : FrontFace = CCW,
+  cull_mode~ : CullMode = NoCull,
+  unclipped_depth~ : Bool = false,
+  depth_stencil? : DepthStencilState,
+  sample_count~ : UInt32 = 1U,
+  sample_mask~ : UInt32 = 0xFFFFFFFFU,
+  alpha_to_coverage_enabled~ : Bool = false,
+  label? : String,
+) -> GpuRenderPipeline raise GpuError {
+  let handle = self.alloc_handle()
+  let fragment : FragmentStage? = match fragment_module {
+    Some(fm) =>
+      Some({
+        shader: fm.handle,
+        entry_point: fragment_entry_point,
+        targets: targets.to_owned(),
+      })
+    None => None
+  }
+  self.executor.create_render_pipeline(handle, {
+    label,
+    layout: layout.handle,
+    vertex_module: vertex_module.handle,
+    vertex_entry_point,
+    vertex_buffers: vertex_buffers.to_owned(),
+    fragment,
+    primitive: {
+      topology,
+      strip_index_format,
+      front_face,
+      cull_mode,
+      unclipped_depth,
+    },
+    depth_stencil,
+    multisample: {
+      count: sample_count,
+      mask: sample_mask,
+      alpha_to_coverage_enabled,
+    },
+  })
+  { handle, }
+}
+
+///|
+/// Create a compute pipeline.
+pub fn GpuDevice::create_compute_pipeline(
+  self : GpuDevice,
+  layout : GpuPipelineLayout,
+  shader : GpuShaderModule,
+  entry_point~ : String = "main",
+  label? : String,
+) -> GpuComputePipeline raise GpuError {
+  let handle = self.alloc_handle()
+  self.executor.create_compute_pipeline(handle, {
+    label,
+    layout: layout.handle,
+    shader: shader.handle,
+    entry_point,
+  })
+  { handle, }
+}
+
+///|
+/// Create a new command encoder.
+pub fn GpuDevice::create_command_encoder(
+  self : GpuDevice,
+  label? : String,
+) -> GpuCommandEncoder raise GpuError {
+  let handle = self.alloc_handle()
+  self.executor.begin_encoder(handle, label)
+  { device: self, handle, }
+}
+
+///|
+/// Submit one or more finished command buffers to the device queue.
+pub fn GpuDevice::submit(
+  self : GpuDevice,
+  command_buffers : ArrayView[GpuCommandBuffer],
+) -> UInt64 {
+  let ids : Array[UInt32] = []
+  for cb in command_buffers {
+    ids.push(cb.handle)
+  }
+  self.submit_serial = self.submit_serial + 1UL
+  self.executor.queue_submit(ids, self.submit_serial)
+  self.submit_serial
+}
+
+///|
+/// Write `data` into this buffer at `offset`.
+pub fn GpuBuffer::write(
+  self : GpuBuffer,
+  data : BytesView,
+  offset~ : UInt64 = 0UL,
+) -> Unit raise GpuError {
+  self.device.write_buffer(self, data, offset~)
+}
+
+///|
+/// Blocking readback from this buffer.
+pub fn GpuBuffer::read(
+  self : GpuBuffer,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Bytes raise GpuError {
+  self.device.read_buffer(self, offset~, size?)
+}
+
+///|
+/// Destroy this buffer on the device.
+pub fn GpuBuffer::destroy(self : GpuBuffer) -> Unit {
+  self.device.executor.destroy_buffer(self.handle)
+}
+
+///|
+/// Build a `BindingResource::Buffer` for this buffer.
+pub fn GpuBuffer::as_binding(
+  self : GpuBuffer,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> BindingResource {
+  BindingResource::Buffer(buffer=self.handle, offset~, size~)
+}
+
+///|
+/// Create a texture view for this texture.
+pub fn GpuTexture::create_view(
+  self : GpuTexture,
+  desc? : TextureViewDescriptor,
+) -> GpuTextureView raise GpuError {
+  let handle = self.device.alloc_handle()
+  self.device.executor.create_texture_view(handle, self.handle, desc)
+  { device: self.device, handle, }
+}
+
+///|
+/// Read back tightly packed RGBA8 pixels from this texture.
+pub fn GpuTexture::read_rgba8(self : GpuTexture) -> Bytes raise GpuError {
+  self.device.read_texture_rgba8(self)
+}
+
+///|
+/// Destroy this texture on the device.
+pub fn GpuTexture::destroy(self : GpuTexture) -> Unit {
+  self.device.executor.destroy_texture(self.handle)
+}
+
+///|
+/// Release this texture view.
+pub fn GpuTextureView::release(self : GpuTextureView) -> Unit {
+  self.device.executor.release_view(self.handle)
+}
+
+///|
+/// Build a `BindingResource::TextureView` for this view.
+pub fn GpuTextureView::as_binding(self : GpuTextureView) -> BindingResource {
+  BindingResource::TextureView(self.handle)
+}
+
+///|
+/// Build a `BindingResource::Sampler` for this sampler.
+pub fn GpuSampler::as_binding(self : GpuSampler) -> BindingResource {
+  BindingResource::Sampler(self.handle)
+}
+
+///|
+/// Query WGSL compilation diagnostics for this shader module.
+pub fn GpuShaderModule::compilation_info(
+  self : GpuShaderModule,
+) -> Array[CompilationMessage] {
+  self.device.executor.shader_compilation_info(self.handle)
+}
+
+///|
+/// Begin a render pass on this command encoder.
+pub fn GpuCommandEncoder::begin_render_pass(
+  self : GpuCommandEncoder,
+  color_attachments : ArrayView[ColorAttachment?],
+  depth_stencil_attachment? : DepthStencilAttachment,
+  timestamp_writes? : TimestampWrites,
+  occlusion_query_set? : UInt32,
+  label? : String,
+) -> GpuRenderPass raise GpuError {
+  self.device.executor.begin_render_pass(self.handle, {
+    label,
+    color_attachments: color_attachments.to_owned(),
+    depth_stencil_attachment,
+    timestamp_writes,
+    occlusion_query_set,
+  })
+  { device: self.device, encoder: self.handle, }
+}
+
+///|
+/// Begin a compute pass on this command encoder.
+pub fn GpuCommandEncoder::begin_compute_pass(
+  self : GpuCommandEncoder,
+  timestamp_writes? : TimestampWrites,
+  label? : String,
+) -> GpuComputePass raise GpuError {
+  self.device.executor.begin_compute_pass(self.handle, {
+    label,
+    timestamp_writes,
+  })
+  { device: self.device, encoder: self.handle, }
+}
+
+///|
+/// Encode a buffer-to-buffer copy command.
+pub fn GpuCommandEncoder::copy_buffer_to_buffer(
+  self : GpuCommandEncoder,
+  source : GpuBuffer,
+  source_offset~ : UInt64 = 0UL,
+  destination : GpuBuffer,
+  destination_offset~ : UInt64 = 0UL,
+  size~ : UInt64,
+) -> Unit raise GpuError {
+  self.device.executor.encode_copy(
+    self.handle,
+    BufferToBuffer(
+      source=source.handle,
+      source_offset~,
+      destination=destination.handle,
+      destination_offset~,
+      size~,
+    ),
+  )
+}
+
+///|
+/// Encode a clear-buffer command.
+pub fn GpuCommandEncoder::clear_buffer(
+  self : GpuCommandEncoder,
+  buffer : GpuBuffer,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Unit raise GpuError {
+  self.device.executor.encode_copy(
+    self.handle,
+    ClearBuffer(buffer=buffer.handle, offset~, size~),
+  )
+}
+
+///|
+/// Finish recording commands and produce a `GpuCommandBuffer`.
+pub fn GpuCommandEncoder::finish(
+  self : GpuCommandEncoder,
+) -> GpuCommandBuffer raise GpuError {
+  let cb = self.device.alloc_handle()
+  self.device.executor.finish_encoder(self.handle, cb)
+  { handle: cb, }
+}
+
+///|
+/// Bind a render pipeline for subsequent draw commands.
+pub fn GpuRenderPass::set_pipeline(
+  self : GpuRenderPass,
+  pipeline : GpuRenderPipeline,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    SetPipeline(pipeline.handle),
+  )
+}
+
+///|
+/// Bind a bind group at slot `index`.
+pub fn GpuRenderPass::set_bind_group(
+  self : GpuRenderPass,
+  index : UInt32,
+  group : GpuBindGroup,
+  dynamic_offsets~ : ArrayView[UInt32] = [],
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    SetBindGroup(
+      index~,
+      group=group.handle,
+      dynamic_offsets=dynamic_offsets.to_owned(),
+    ),
+  )
+}
+
+///|
+/// Bind a vertex buffer at `slot`.
+pub fn GpuRenderPass::set_vertex_buffer(
+  self : GpuRenderPass,
+  slot : UInt32,
+  buffer : GpuBuffer,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    SetVertexBuffer(slot~, buffer=buffer.handle, offset~, size~),
+  )
+}
+
+///|
+/// Bind an index buffer.
+pub fn GpuRenderPass::set_index_buffer(
+  self : GpuRenderPass,
+  buffer : GpuBuffer,
+  format : IndexFormat,
+  offset~ : UInt64 = 0UL,
+  size? : UInt64,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    SetIndexBuffer(buffer=buffer.handle, format~, offset~, size~),
+  )
+}
+
+///|
+/// Set the render pass viewport.
+pub fn GpuRenderPass::set_viewport(
+  self : GpuRenderPass,
+  x : Float,
+  y : Float,
+  width : Float,
+  height : Float,
+  min_depth~ : Float = 0.0,
+  max_depth~ : Float = 1.0,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    SetViewport(x~, y~, width~, height~, min_depth~, max_depth~),
+  )
+}
+
+///|
+/// Set the render pass scissor rectangle.
+pub fn GpuRenderPass::set_scissor_rect(
+  self : GpuRenderPass,
+  x : UInt32,
+  y : UInt32,
+  width : UInt32,
+  height : UInt32,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    SetScissorRect(x~, y~, width~, height~),
+  )
+}
+
+///|
+/// Set the blend constant color.
+pub fn GpuRenderPass::set_blend_constant(
+  self : GpuRenderPass,
+  color : Color,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(self.encoder, SetBlendConstant(color))
+}
+
+///|
+/// Set the stencil reference value.
+pub fn GpuRenderPass::set_stencil_reference(
+  self : GpuRenderPass,
+  reference : UInt32,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    SetStencilReference(reference),
+  )
+}
+
+///|
+/// Record a non-indexed draw call.
+pub fn GpuRenderPass::draw(
+  self : GpuRenderPass,
+  vertex_count : UInt32,
+  instance_count~ : UInt32 = 1U,
+  first_vertex~ : UInt32 = 0U,
+  first_instance~ : UInt32 = 0U,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    Draw(vertex_count~, instance_count~, first_vertex~, first_instance~),
+  )
+}
+
+///|
+/// Record an indexed draw call.
+pub fn GpuRenderPass::draw_indexed(
+  self : GpuRenderPass,
+  index_count : UInt32,
+  instance_count~ : UInt32 = 1U,
+  first_index~ : UInt32 = 0U,
+  base_vertex~ : Int32 = 0,
+  first_instance~ : UInt32 = 0U,
+) -> Unit raise GpuError {
+  self.device.executor.render_command(
+    self.encoder,
+    DrawIndexed(
+      index_count~,
+      instance_count~,
+      first_index~,
+      base_vertex~,
+      first_instance~,
+    ),
+  )
+}
+
+///|
+/// End this render pass.
+pub fn GpuRenderPass::end(self : GpuRenderPass) -> Unit raise GpuError {
+  self.device.executor.end_render_pass(self.encoder)
+}
+
+///|
+/// Bind a compute pipeline for subsequent dispatches.
+pub fn GpuComputePass::set_pipeline(
+  self : GpuComputePass,
+  pipeline : GpuComputePipeline,
+) -> Unit raise GpuError {
+  self.device.executor.compute_command(
+    self.encoder,
+    SetPipeline(pipeline.handle),
+  )
+}
+
+///|
+/// Bind a bind group at slot `index`.
+pub fn GpuComputePass::set_bind_group(
+  self : GpuComputePass,
+  index : UInt32,
+  group : GpuBindGroup,
+  dynamic_offsets~ : ArrayView[UInt32] = [],
+) -> Unit raise GpuError {
+  self.device.executor.compute_command(
+    self.encoder,
+    SetBindGroup(
+      index~,
+      group=group.handle,
+      dynamic_offsets=dynamic_offsets.to_owned(),
+    ),
+  )
+}
+
+///|
+/// Dispatch compute workgroups.
+pub fn GpuComputePass::dispatch_workgroups(
+  self : GpuComputePass,
+  x : UInt32,
+  y~ : UInt32 = 1U,
+  z~ : UInt32 = 1U,
+) -> Unit raise GpuError {
+  self.device.executor.compute_command(
+    self.encoder,
+    DispatchWorkgroups(x~, y~, z~),
+  )
+}
+
+///|
+/// End this compute pass.
+pub fn GpuComputePass::end(self : GpuComputePass) -> Unit raise GpuError {
+  self.device.executor.end_compute_pass(self.encoder)
+}

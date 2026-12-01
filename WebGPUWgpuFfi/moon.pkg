@@ -1,0 +1,20 @@
+// Spec-generated MoonBit binding over webgpu.h + wgpu.h (wgpu-native static lib).
+// Resolved by `prebuild.mbtx` from `WGPU_NATIVE_DIR`, `vendor/wgpu-native/<target>`,
+// `../../mbt-platforms/deps/wgpu-native/<target>`, or user cache.
+import {
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/float",
+}
+
+supported_targets = "native"
+
+warnings = "-implicit_impl_as_method"
+
+options(
+  link: {
+    "native": {
+      "stub-cc-flags": "-I_build/wgpu-include -I../_build/wgpu-include -I../../_build/wgpu-include",
+    },
+  },
+  "native-stub": [ "glue.gen.c" ],
+)

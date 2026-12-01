@@ -1,0 +1,532 @@
+///|
+/// A guest view. A view of a surface region names the region, not a texture:
+/// the surface hands out a new texture every frame, so the native view is
+/// made when the frame first uses it.
+priv enum ViewSlot {
+  Native(@webgpu.TextureView)
+  SurfaceFrame(region~ : UInt32, desc~ : @gpu.TextureViewDescriptor?)
+}
+
+///|
+/// The platform surface a region presents to.
+priv struct RegionSurface {
+  surface : @webgpu.Surface
+  /// The guest draws straight into the acquired texture. Otherwise the
+  /// region renders offscreen and `end_frame` copies it in (a format the
+  /// surface lacks, or a texture size other than the view's).
+  mut direct : Bool
+  /// `GPUTextureUsage` bits the surface's textures can have.
+  mut usages : UInt64
+  mut config : @webgpu.SurfaceConfiguration?
+  /// The texture acquired this frame.
+  mut current : @webgpu.Texture?
+  /// Drawn into instead while the surface hands out no texture (an occluded
+  /// window); the frame is not presented.
+  mut stand_in : @webgpu.Texture?
+  /// Last successful copy of a presented drawable, in the surface format.
+  /// `readRegion*` serves this after present, when `current` is gone.
+  mut snapshot : @webgpu.Texture?
+  /// This frame draws into `stand_in`.
+  mut skipping : Bool
+  /// The last acquire handed out `stand_in`.
+  mut occluded : Bool
+}
+
+///|
+priv struct RegionSlot {
+  target : @gpu.RegionTarget
+  mut width : UInt32
+  mut height : UInt32
+  mut format : @gpu.TextureFormat
+  mut usage : UInt32
+  mut view_formats : Array[@gpu.TextureFormat]
+  mut alpha_opaque : Bool
+  /// The offscreen texture; `None` for a direct surface region.
+  mut texture : @webgpu.Texture?
+  mut surface : RegionSurface?
+  /// The node's host takes pixels (`GpuSurfaceSource::Readback`).
+  mut readback : Bool
+  /// Drawn or copied into since the last `end_frame`.
+  mut dirty : Bool
+}
+
+///|
+priv struct MapSlot {
+  staging : @webgpu.Buffer
+  size : UInt64
+  /// 0 pending, 1 mapped, 2 failed.
+  mut state : Int32
+  mut bytes : Bytes?
+}
+
+///|
+/// The encoder being replayed between `begin_encoder` and `finish_encoder`.
+priv struct Recording {
+  handle : UInt32
+  encoder : @webgpu.CommandEncoder
+  mut render : @webgpu.RenderPassEncoder?
+  mut compute : @webgpu.ComputePassEncoder?
+}
+
+///|
+/// A bind group that binds a surface region's view. The surface texture is
+/// new every frame, so the group is rebuilt the first time a frame uses it.
+priv struct SurfaceGroup {
+  desc : @gpu.BindGroupDescriptor
+  mut frame : UInt64
+}
+
+///|
+/// gpu's [@gpu.GpuExecutor] over webgpu.h (wgpu-native). One instance,
+/// adapter, device and queue; a native object per guest handle. Regions with
+/// a node render into that node's platform surface (see `regions.mbt`).
+struct WgpuExecutor {
+  instance : @webgpu.Instance
+  adapter : @webgpu.Adapter
+  device : @webgpu.Device
+  queue : @webgpu.Queue
+  host : &@gpu.GpuSurfaceHost?
+  facts : @gpu.DeviceFacts
+  buffers : Map[UInt32, @webgpu.Buffer]
+  textures : Map[UInt32, (@webgpu.Texture, @gpu.TextureFormat)]
+  views : Map[UInt32, ViewSlot]
+  /// The texture format of each view (decides depth/stencil read-only).
+  view_formats : Map[UInt32, @gpu.TextureFormat]
+  /// Views of a region texture: drawing through one marks the region dirty.
+  view_regions : Map[UInt32, UInt32]
+  /// Native views of surface textures, made this frame.
+  frame_views : Map[UInt32, @webgpu.TextureView]
+  samplers : Map[UInt32, @webgpu.Sampler]
+  shaders : Map[UInt32, @webgpu.ShaderModule]
+  bind_group_layouts : Map[UInt32, @webgpu.BindGroupLayout]
+  pipeline_layouts : Map[UInt32, @webgpu.PipelineLayout]
+  bind_groups : Map[UInt32, @webgpu.BindGroup]
+  surface_groups : Map[UInt32, SurfaceGroup]
+  render_pipelines : Map[UInt32, @webgpu.RenderPipeline]
+  compute_pipelines : Map[UInt32, @webgpu.ComputePipeline]
+  query_sets : Map[UInt32, @webgpu.QuerySet]
+  command_buffers : Map[UInt32, @webgpu.CommandBuffer]
+  regions : Map[UInt32, RegionSlot]
+  maps : Map[UInt32, MapSlot]
+  /// Copy pipelines into a surface, by `"<format>/<opaque>"`.
+  blits : Map[String, (@webgpu.RenderPipeline, @webgpu.BindGroupLayout)]
+  mut recording : Recording?
+  /// Counts `end_frame`s; stamps surface bind groups.
+  mut frame : UInt64
+  /// Filled by the device's uncaptured-error callback.
+  uncaptured : Array[@gpu.GpuErrorReport]
+  completed : Ref[UInt64]
+  mut released : Bool
+}
+
+///|
+let pump_limit : Int32 = 1000000
+
+///|
+fn[T] gpu_fail(message : String) -> T raise @gpu.GpuError {
+  raise @gpu.GpuError(message)
+}
+
+///|
+/// Instance, adapter, device and queue, created synchronously. The device
+/// requests the adapter's spec features and limits; `host` resolves the
+/// surface of a region created with a node id.
+pub fn WgpuExecutor::new(
+  host? : &@gpu.GpuSurfaceHost,
+) -> WgpuExecutor raise @gpu.GpuError {
+  guard @webgpu.create_instance() is Some(instance) else {
+    gpu_fail("wgpu: no instance")
+  }
+  let adapter = match instance.request_adapter_sync() {
+    Ok(adapter) => adapter
+    Err(message) => {
+      instance.release()
+      gpu_fail("wgpu: no adapter: \{message}")
+    }
+  }
+  let adapter_features = adapter.get_features().features
+  let adapter_limits = adapter.get_limits()
+  let uncaptured : Array[@gpu.GpuErrorReport] = []
+  let on_error = fn(_device : @webgpu.Device?, kind, message) {
+    if error_kind(kind) is Some(kind) {
+      uncaptured.push({ kind, message, })
+    }
+  }
+  let device = match
+    adapter.request_device_sync(
+      instance,
+      descriptor=@webgpu.DeviceDescriptor::new(
+        label="webgpu guest",
+        required_features=spec_features(adapter_features),
+        required_limits=adapter_limits,
+        uncaptured_error_callback_info=Some(on_error),
+      ),
+    ) {
+    Ok(device) => device
+    Err(_) =>
+      match
+        adapter.request_device_sync(
+          instance,
+          descriptor=@webgpu.DeviceDescriptor::new(
+            label="webgpu guest",
+            uncaptured_error_callback_info=Some(on_error),
+          ),
+        ) {
+        Ok(device) => device
+        Err(message) => {
+          adapter.release()
+          instance.release()
+          gpu_fail("wgpu: no device: \{message}")
+        }
+      }
+  }
+  guard device.get_queue() is Some(queue) else {
+    device.release()
+    adapter.release()
+    instance.release()
+    gpu_fail("wgpu: no queue")
+  }
+  let defaults = @gpu.GpuLimits::default()
+  let limits = device.get_limits().map(gpu_limits).unwrap_or(defaults)
+  let info = adapter.get_info()
+  let facts : @gpu.DeviceFacts = {
+    backend: info
+    .map(fn(i) { backend_name(i.backend_type) })
+    .unwrap_or("unknown"),
+    features: feature_names(device.get_features().features),
+    limits,
+    adapter_features: feature_names(adapter_features),
+    adapter_limits: adapter_limits.map(gpu_limits).unwrap_or(defaults),
+    adapter_info: match info {
+      Some(i) =>
+        {
+          vendor: i.vendor_id.to_string(),
+          architecture: i.architecture,
+          device: i.device_id.to_string(),
+          description: i.description,
+          subgroup_min_size: i.subgroup_min_size,
+          subgroup_max_size: i.subgroup_max_size,
+        }
+      None =>
+        {
+          vendor: "0",
+          architecture: "",
+          device: "0",
+          description: "",
+          subgroup_min_size: 0,
+          subgroup_max_size: 0,
+        }
+    },
+    wgsl_language_features: wgsl_language_feature_names(
+      instance.get_wgsl_language_features().features,
+    ),
+  }
+  {
+    instance,
+    adapter,
+    device,
+    queue,
+    host,
+    facts,
+    buffers: {},
+    textures: {},
+    views: {},
+    view_formats: {},
+    view_regions: {},
+    frame_views: {},
+    samplers: {},
+    shaders: {},
+    bind_group_layouts: {},
+    pipeline_layouts: {},
+    bind_groups: {},
+    surface_groups: {},
+    render_pipelines: {},
+    compute_pipelines: {},
+    query_sets: {},
+    command_buffers: {},
+    regions: {},
+    maps: {},
+    blits: {},
+    recording: None,
+    frame: 0,
+    uncaptured,
+    completed: { val: 0, },
+    released: false,
+  }
+}
+
+///|
+/// Pop one error scope, pumping the instance until its callback fires.
+fn WgpuExecutor::pop_scope(self : WgpuExecutor) -> @gpu.GpuErrorReport? {
+  let cell : Ref[(@webgpu.ErrorType, String)?] = { val: None, }
+  let _ = self.device.pop_error_scope(fn(_, kind, message) {
+    cell.val = Some((kind, message))
+  })
+  for i = 0; cell.val is None && i < pump_limit; i = i + 1 {
+    self.instance.process_events()
+  }
+  match cell.val {
+    Some((kind, message)) =>
+      match error_kind(kind) {
+        Some(kind) => Some({ kind, message, })
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+fn[T] lookup(
+  map : Map[UInt32, T],
+  handle : UInt32,
+  what : String,
+) -> T raise @gpu.GpuError {
+  match map.get(handle) {
+    Some(value) => value
+    None => gpu_fail("wgpu: no \{what} \{handle}")
+  }
+}
+
+///|
+fn[T] created(value : T?, what : String) -> T raise @gpu.GpuError {
+  match value {
+    Some(value) => value
+    None => gpu_fail("wgpu: \{what} returned no object")
+  }
+}
+
+///|
+/// Submit one command encoder now (readbacks and surface copies).
+fn WgpuExecutor::submit_encoder(
+  self : WgpuExecutor,
+  encoder : @webgpu.CommandEncoder,
+) -> Unit raise @gpu.GpuError {
+  let buffer = created(encoder.finish(), "CommandEncoder::finish")
+  encoder.release()
+  self.queue.submit([buffer])
+  buffer.release()
+}
+
+///|
+fn WgpuExecutor::staging_buffer(
+  self : WgpuExecutor,
+  size : UInt64,
+  label : String,
+) -> @webgpu.Buffer raise @gpu.GpuError {
+  created(
+    self.device.create_buffer(
+      @webgpu.BufferDescriptor::new(
+        label~,
+        usage=@webgpu.BufferUsage::map_read() | @webgpu.BufferUsage::copy_dst(),
+        size~,
+      ),
+    ),
+    "create_buffer",
+  )
+}
+
+///|
+/// Blocking copy of `height` rows of `texture` from row `y`, tightly packed.
+fn WgpuExecutor::read_rows(
+  self : WgpuExecutor,
+  texture : @webgpu.Texture,
+  y : UInt32,
+  width : UInt32,
+  height : UInt32,
+  bpp : UInt32,
+) -> Bytes raise @gpu.GpuError {
+  let row = width * bpp
+  let padded = (row + 255) / 256 * 256
+  let size = padded.to_uint64() * height.to_uint64()
+  let staging = self.staging_buffer(size, "webgpu readback")
+  defer {
+    staging.destroy()
+    staging.release()
+  }
+  let encoder = created(
+    self.device.create_command_encoder(),
+    "create_command_encoder",
+  )
+  encoder.copy_texture_to_buffer(
+    @webgpu.TexelCopyTextureInfo::new(
+      texture~,
+      origin=@webgpu.Origin3D::new(y~),
+      aspect=All,
+    ),
+    @webgpu.TexelCopyBufferInfo::new(
+      buffer=staging,
+      layout=@webgpu.TexelCopyBufferLayout::new(
+        bytes_per_row=padded,
+        rows_per_image=height,
+      ),
+    ),
+    @webgpu.Extent3D::new(width~, height~),
+  )
+  self.submit_encoder(encoder)
+  let mapped = match staging.map_read_sync(self.device, size~) {
+    Ok(bytes) => bytes
+    Err(message) => gpu_fail("texture readback: \{message}")
+  }
+  if padded == row {
+    return mapped
+  }
+  unpad_texture_rows(
+    mapped,
+    row.reinterpret_as_int(),
+    padded.reinterpret_as_int(),
+    height.reinterpret_as_int(),
+  )
+}
+
+///|
+fn unpad_texture_rows(
+  mapped : Bytes,
+  row_len : Int32,
+  pitch : Int32,
+  rows : Int32,
+) -> Bytes {
+  if rows <= 0 || row_len <= 0 {
+    return b""
+  }
+  if pitch == row_len && mapped.length() == row_len * rows {
+    return mapped
+  }
+  let dst = FixedArray::make(row_len * rows, b'\x00')
+  for r in 0..<rows {
+    dst.blit_from_bytes(r * row_len, mapped, r * pitch, row_len)
+  }
+  Bytes::from_array(dst[:])
+}
+
+///|
+/// The texture a copy names: a guest texture, or a region's (>= REGION_HANDLE_BASE).
+fn WgpuExecutor::copy_texture(
+  self : WgpuExecutor,
+  handle : UInt32,
+  destination : Bool,
+) -> @webgpu.Texture raise @gpu.GpuError {
+  if handle < @gpu.REGION_HANDLE_BASE {
+    return lookup(self.textures, handle, "texture").0
+  }
+  let slot = lookup(self.regions, handle, "region")
+  if destination {
+    slot.dirty = true
+  }
+  self.frame_texture(slot)
+}
+
+///|
+/// The native view a guest view handle names this frame.
+fn WgpuExecutor::resolve_view(
+  self : WgpuExecutor,
+  view : UInt32,
+  drawn : Bool,
+) -> @webgpu.TextureView raise @gpu.GpuError {
+  if drawn && self.view_regions.get(view) is Some(region) {
+    if self.regions.get(region) is Some(slot) {
+      slot.dirty = true
+    }
+  }
+  match lookup(self.views, view, "texture view") {
+    Native(native) => native
+    SurfaceFrame(region~, desc~) => {
+      if self.frame_views.get(view) is Some(native) {
+        return native
+      }
+      let slot = lookup(self.regions, region, "region")
+      let texture = self.frame_texture(slot)
+      let native = created(
+        texture.create_view(descriptor?=view_descriptor(desc)),
+        "Texture::create_view",
+      )
+      self.frame_views[view] = native
+      native
+    }
+  }
+}
+
+///|
+/// A message with no source location (line 0) reports null location fields.
+fn compilation_message(
+  m : @webgpu.CompilationMessage,
+) -> @gpu.CompilationMessage {
+  let at = fn(v : UInt64) -> UInt64? {
+    if m.line_num == 0 {
+      None
+    } else {
+      Some(v)
+    }
+  }
+  {
+    message: m.message,
+    type_: match m.type_ {
+      Warning => Warning
+      Info => Info
+      _ => Error
+    },
+    line_num: at(m.line_num),
+    line_pos: at(m.line_pos),
+    offset: at(m.offset),
+    length: at(m.length),
+  }
+}
+
+///|
+fn WgpuExecutor::build_bind_group(
+  self : WgpuExecutor,
+  desc : @gpu.BindGroupDescriptor,
+) -> @webgpu.BindGroup raise @gpu.GpuError {
+  let entries = []
+  for entry in desc.entries {
+    let native = match entry.resource {
+      Buffer(buffer~, offset~, size~) =>
+        @webgpu.BindGroupEntry::new(
+          binding=entry.binding,
+          buffer=Some(lookup(self.buffers, buffer, "buffer")),
+          offset~,
+          size=size.unwrap_or(@webgpu.whole_size),
+        )
+      TextureView(view) | StorageTextureView(view) =>
+        @webgpu.BindGroupEntry::new(
+          binding=entry.binding,
+          texture_view=Some(self.resolve_view(view, false)),
+        )
+      Sampler(sampler) =>
+        @webgpu.BindGroupEntry::new(
+          binding=entry.binding,
+          sampler=Some(lookup(self.samplers, sampler, "sampler")),
+        )
+    }
+    entries.push(native)
+  }
+  created(
+    self.device.create_bind_group(
+      @webgpu.BindGroupDescriptor::new(
+        label=label_of(desc.label),
+        layout=lookup(self.bind_group_layouts, desc.layout, "bind group layout"),
+        entries~,
+      ),
+    ),
+    "create_bind_group",
+  )
+}
+
+///|
+/// The native group for a pass; a surface group made in an earlier frame is
+/// rebuilt over this frame's texture.
+fn WgpuExecutor::bind_group(
+  self : WgpuExecutor,
+  handle : UInt32,
+) -> @webgpu.BindGroup raise @gpu.GpuError {
+  let native = lookup(self.bind_groups, handle, "bind group")
+  match self.surface_groups.get(handle) {
+    Some(group) if group.frame != self.frame => {
+      let rebuilt = self.build_bind_group(group.desc)
+      native.release()
+      self.bind_groups[handle] = rebuilt
+      group.frame = self.frame
+      rebuilt
+    }
+    _ => native
+  }
+}

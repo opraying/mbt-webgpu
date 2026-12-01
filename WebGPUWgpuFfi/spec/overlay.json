@@ -1,0 +1,490 @@
+{
+  "$comment": "Patches for what webgpu.yml / wgpu.yml cannot express or where the pinned wgpu.yml (trunk 589e6ca, unchanged since 6f7d734b) is stale against the wgpu.h of the library vendor links (holt-wgpu30-589e6ca-extras). Every enum value is re-checked by _Static_assert in glue.gen.c and every bitflag by holt_wgpu_selfcheck().",
+  "enums": [
+    {
+      "name": "memory_hints",
+      "entries": [
+        {
+          "name": "undefined",
+          "value": "0"
+        },
+        {
+          "name": "performance",
+          "value": "1"
+        },
+        {
+          "name": "memory_usage",
+          "value": "2"
+        },
+        {
+          "name": "manual",
+          "value": "3"
+        }
+      ]
+    }
+  ],
+  "excludeStructs": ["push_constant_range", "pipeline_layout_extras"],
+  "excludeMethods": [
+    "instance.wait_any",
+    "instance.instance_enumerate_adapters",
+    "render_pass_encoder.render_pass_encoder_set_push_constants",
+    "compute_pass_encoder.compute_pass_encoder_set_push_constants",
+    "render_bundle_encoder.render_bundle_encoder_set_push_constants",
+    "global.set_log_callback"
+  ],
+  "rename": {
+    "shader_source_glsl": "shader_source_GLSL",
+    "gl_fence_behaviour": "GL_fence_behaviour"
+  },
+  "cEntryPrefix": {
+    "native_stype": "WGPUSType"
+  },
+  "enumEntries": {
+    "native_stype": [
+      {
+        "name": "device_extras",
+        "value": "0x00030001"
+      },
+      {
+        "name": "native_limits",
+        "value": "0x00030002"
+      },
+      {
+        "name": "shader_source_GLSL",
+        "value": "0x00030003"
+      },
+      {
+        "name": "instance_extras",
+        "value": "0x00030004"
+      },
+      {
+        "name": "bind_group_entry_extras",
+        "value": "0x00030005"
+      },
+      {
+        "name": "bind_group_layout_entry_extras",
+        "value": "0x00030006"
+      },
+      {
+        "name": "query_set_descriptor_extras",
+        "value": "0x00030007"
+      },
+      {
+        "name": "surface_configuration_extras",
+        "value": "0x00030008"
+      },
+      {
+        "name": "surface_source_swap_chain_panel",
+        "value": "0x00030009"
+      },
+      {
+        "name": "primitive_state_extras",
+        "value": "0x0003000A"
+      },
+      {
+        "name": "sampler_descriptor_extras",
+        "value": "0x0003000B"
+      }
+    ],
+    "native_feature": [
+      {
+        "name": "immediates",
+        "value": "0x00030001"
+      },
+      {
+        "name": "texture_adapter_specific_format_features",
+        "value": "0x00030002"
+      },
+      {
+        "name": "multi_draw_indirect_count",
+        "value": "0x00030004"
+      },
+      {
+        "name": "vertex_writable_storage",
+        "value": "0x00030005"
+      },
+      {
+        "name": "texture_binding_array",
+        "value": "0x00030006"
+      },
+      {
+        "name": "sampled_texture_and_storage_buffer_array_non_uniform_indexing",
+        "value": "0x00030007"
+      },
+      {
+        "name": "pipeline_statistics_query",
+        "value": "0x00030008"
+      },
+      {
+        "name": "storage_resource_binding_array",
+        "value": "0x00030009"
+      },
+      {
+        "name": "partially_bound_binding_array",
+        "value": "0x0003000A"
+      },
+      {
+        "name": "texture_format_16bit_norm",
+        "value": "0x0003000B"
+      },
+      {
+        "name": "texture_compression_astc_hdr",
+        "value": "0x0003000C"
+      },
+      {
+        "name": "mappable_primary_buffers",
+        "value": "0x0003000E"
+      },
+      {
+        "name": "buffer_binding_array",
+        "value": "0x0003000F"
+      },
+      {
+        "name": "storage_texture_array_non_uniform_indexing",
+        "value": "0x00030010"
+      },
+      {
+        "name": "address_mode_clamp_to_zero",
+        "value": "0x00030011"
+      },
+      {
+        "name": "address_mode_clamp_to_border",
+        "value": "0x00030012"
+      },
+      {
+        "name": "polygon_mode_line",
+        "value": "0x00030013"
+      },
+      {
+        "name": "polygon_mode_point",
+        "value": "0x00030014"
+      },
+      {
+        "name": "conservative_rasterization",
+        "value": "0x00030015"
+      },
+      {
+        "name": "clear_texture",
+        "value": "0x00030016"
+      },
+      {
+        "name": "multiview",
+        "value": "0x00030018"
+      },
+      {
+        "name": "vertex_attribute_64bit",
+        "value": "0x00030019"
+      },
+      {
+        "name": "texture_format_nv_12",
+        "value": "0x0003001A"
+      },
+      {
+        "name": "ray_query",
+        "value": "0x0003001C"
+      },
+      {
+        "name": "shader_f64",
+        "value": "0x0003001D"
+      },
+      {
+        "name": "shader_i16",
+        "value": "0x0003001E"
+      },
+      {
+        "name": "shader_early_depth_test",
+        "value": "0x00030020"
+      },
+      {
+        "name": "subgroup",
+        "value": "0x00030021"
+      },
+      {
+        "name": "subgroup_vertex",
+        "value": "0x00030022"
+      },
+      {
+        "name": "subgroup_barrier",
+        "value": "0x00030023"
+      },
+      {
+        "name": "timestamp_query_inside_encoders",
+        "value": "0x00030024"
+      },
+      {
+        "name": "timestamp_query_inside_passes",
+        "value": "0x00030025"
+      },
+      {
+        "name": "shader_int_64",
+        "value": "0x00030026"
+      },
+      {
+        "name": "shader_float_32_atomic",
+        "value": "0x00030027"
+      },
+      {
+        "name": "texture_atomic",
+        "value": "0x00030028"
+      },
+      {
+        "name": "texture_format_p010",
+        "value": "0x00030029"
+      },
+      {
+        "name": "pipeline_cache",
+        "value": "0x0003002B"
+      },
+      {
+        "name": "shader_int_64_atomic_min_max",
+        "value": "0x0003002C"
+      },
+      {
+        "name": "shader_int_64_atomic_all_ops",
+        "value": "0x0003002D"
+      },
+      {
+        "name": "texture_int_64_atomic",
+        "value": "0x00030030"
+      },
+      {
+        "name": "shader_barycentrics",
+        "value": "0x00030037"
+      },
+      {
+        "name": "selective_multiview",
+        "value": "0x00030038"
+      },
+      {
+        "name": "multisample_array",
+        "value": "0x0003003A"
+      },
+      {
+        "name": "cooperative_matrix",
+        "value": "0x0003003B"
+      },
+      {
+        "name": "shader_per_vertex",
+        "value": "0x0003003C"
+      },
+      {
+        "name": "shader_draw_index",
+        "value": "0x0003003D"
+      },
+      {
+        "name": "acceleration_structure_binding_array",
+        "value": "0x0003003E"
+      },
+      {
+        "name": "memory_decoration_coherent",
+        "value": "0x0003003F"
+      },
+      {
+        "name": "memory_decoration_volatile",
+        "value": "0x00030040"
+      }
+    ],
+    "native_texture_format": [
+      {
+        "name": "NV12",
+        "value": "0x00030007"
+      },
+      {
+        "name": "p010",
+        "value": "0x00030008"
+      }
+    ],
+    "native_query_type": [
+      {
+        "name": "pipeline_statistics",
+        "value": "0x00030000"
+      }
+    ]
+  },
+  "bitflagEntries": {
+    "instance_backend": [
+      {
+        "name": "all",
+        "value": "0"
+      },
+      {
+        "name": "vulkan",
+        "value": "1"
+      },
+      {
+        "name": "GL",
+        "value": "2"
+      },
+      {
+        "name": "metal",
+        "value": "4"
+      },
+      {
+        "name": "DX12",
+        "value": "8"
+      },
+      {
+        "name": "browser_WebGPU",
+        "value": "32"
+      },
+      {
+        "name": "primary",
+        "value_combination": ["vulkan", "metal", "DX12", "browser_WebGPU"]
+      },
+      {
+        "name": "secondary",
+        "value_combination": ["GL"]
+      }
+    ],
+    "instance_flag": [
+      {
+        "name": "empty",
+        "value": "0"
+      },
+      {
+        "name": "debug",
+        "value": "1"
+      },
+      {
+        "name": "validation",
+        "value": "2"
+      },
+      {
+        "name": "discard_hal_labels",
+        "value": "4"
+      },
+      {
+        "name": "allow_underlying_noncompliant_adapter",
+        "value": "8"
+      },
+      {
+        "name": "GPU_based_validation",
+        "value": "16"
+      },
+      {
+        "name": "validation_indirect_call",
+        "value": "32"
+      },
+      {
+        "name": "automatic_timestamp_normalization",
+        "value": "64"
+      },
+      {
+        "name": "default",
+        "value": "16777216"
+      },
+      {
+        "name": "debugging",
+        "value": "33554432"
+      },
+      {
+        "name": "advanced_debugging",
+        "value": "67108864"
+      },
+      {
+        "name": "with_env",
+        "value": "134217728"
+      }
+    ]
+  },
+  "structMembers": {
+    "device_extras": [
+      {
+        "name": "trace_path",
+        "type": "string_with_default_empty"
+      },
+      {
+        "name": "memory_hints",
+        "type": "enum.memory_hints"
+      },
+      {
+        "name": "suballocated_device_memory_block_size_start",
+        "type": "uint64"
+      },
+      {
+        "name": "suballocated_device_memory_block_size_end",
+        "type": "uint64"
+      }
+    ],
+    "native_limits": [
+      {
+        "name": "max_non_sampler_bindings",
+        "type": "uint32",
+        "default": "constant.limit_u32_undefined"
+      },
+      {
+        "name": "max_binding_array_elements_per_shader_stage",
+        "type": "uint32",
+        "default": "constant.limit_u32_undefined"
+      },
+      {
+        "name": "max_binding_array_sampler_elements_per_shader_stage",
+        "type": "uint32",
+        "default": "constant.limit_u32_undefined"
+      },
+      {
+        "name": "max_multiview_view_count",
+        "type": "uint32",
+        "default": "constant.limit_u32_undefined"
+      }
+    ],
+    "bind_group_entry_extras": [
+      {
+        "name": "buffers",
+        "type": "array<object.buffer>",
+        "pointer": "immutable"
+      },
+      {
+        "name": "samplers",
+        "type": "array<object.sampler>",
+        "pointer": "immutable"
+      },
+      {
+        "name": "texture_views",
+        "type": "array<object.texture_view>",
+        "pointer": "immutable"
+      }
+    ],
+    "shader_source_GLSL": [
+      {
+        "name": "stage",
+        "type": "bitflag.shader_stage"
+      },
+      {
+        "name": "code",
+        "type": "string_with_default_empty"
+      },
+      {
+        "name": "defines",
+        "type": "array<struct.shader_define>",
+        "pointer": "immutable"
+      }
+    ],
+    "shader_module_descriptor_spir_v": [
+      {
+        "name": "label",
+        "type": "string_with_default_empty"
+      },
+      {
+        "name": "source",
+        "type": "array<uint32>",
+        "pointer": "immutable",
+        "countName": "sourceSize"
+      }
+    ]
+  },
+  "methodArgs": {
+    "queue.queue_submit_for_index": [
+      {
+        "name": "queue",
+        "type": "object.queue"
+      },
+      {
+        "name": "commands",
+        "type": "array<object.command_buffer>",
+        "pointer": "immutable"
+      }
+    ]
+  },
+  "drainAfter": ["instance.process_events", "device.device_poll"]
+}

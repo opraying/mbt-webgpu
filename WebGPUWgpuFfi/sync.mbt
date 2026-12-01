@@ -1,0 +1,107 @@
+///|
+/// Blocking helpers for a host that drives wgpu on its main thread. They pump
+/// `Instance::process_events` / `Device::poll` (both drain the callback queue)
+/// until the generated async call's callback has fired.
+
+///|
+let pump_limit : Int32 = 100000
+
+///|
+/// `Instance::request_adapter`, waiting for the callback.
+pub fn Instance::request_adapter_sync(
+  self : Instance,
+  options? : RequestAdapterOptions,
+) -> Result[Adapter, String] {
+  let cell : Ref[Result[Adapter, String]?] = { val: None, }
+  let _ = self.request_adapter(options?, fn(status, adapter, message) {
+    cell.val = Some(
+      match (status, adapter) {
+        (RequestAdapterStatus::Success, Some(a)) => Ok(a)
+        _ => Err("request_adapter status=\{status.to_uint()}: \{message}")
+      },
+    )
+  })
+  let mut i = 0
+  while cell.val is None && i < pump_limit {
+    self.process_events()
+    i = i + 1
+  }
+  match cell.val {
+    Some(r) => r
+    None => Err("request_adapter: callback did not fire")
+  }
+}
+
+///|
+/// `Adapter::request_device`, waiting for the callback by pumping `instance`.
+pub fn Adapter::request_device_sync(
+  self : Adapter,
+  instance : Instance,
+  descriptor? : DeviceDescriptor,
+) -> Result[Device, String] {
+  let cell : Ref[Result[Device, String]?] = { val: None, }
+  let _ = self.request_device(descriptor?, fn(status, device, message) {
+    cell.val = Some(
+      match (status, device) {
+        (RequestDeviceStatus::Success, Some(d)) => Ok(d)
+        _ => Err("request_device status=\{status.to_uint()}: \{message}")
+      },
+    )
+  })
+  let mut i = 0
+  while cell.val is None && i < pump_limit {
+    instance.process_events()
+    i = i + 1
+  }
+  match cell.val {
+    Some(r) => r
+    None => Err("request_device: callback did not fire")
+  }
+}
+
+///|
+/// Maps `size` bytes at `offset` for reading, blocks in `wgpuDevicePoll` until
+/// the map completes, copies the bytes out and unmaps.
+pub fn Buffer::map_read_sync(
+  self : Buffer,
+  device : Device,
+  offset~ : UInt64 = 0UL,
+  size~ : UInt64,
+) -> Result[Bytes, String] {
+  let cell : Ref[(MapAsyncStatus, String)?] = { val: None, }
+  let _ = self.map_async(MapMode::read(), offset, size, fn(status, message) {
+    cell.val = Some((status, message))
+  })
+  let mut i = 0
+  while cell.val is None && i < pump_limit {
+    let _ = device.poll(true)
+    i = i + 1
+  }
+  match cell.val {
+    Some((MapAsyncStatus::Success, _)) => {
+      let data = self.copy_mapped_range(offset, size)
+      self.unmap()
+      match data {
+        Some(bytes) => Ok(bytes)
+        None => Err("mapped range unavailable")
+      }
+    }
+    Some((status, message)) =>
+      Err("map_async status=\{status.to_uint()}: \{message}")
+    None => Err("map_async: callback did not fire")
+  }
+}
+
+///|
+/// Creates a shader module from WGSL source (`ShaderSourceWGSL` chained into the descriptor).
+pub fn Device::create_shader_module_wgsl(
+  self : Device,
+  code : String,
+  label~ : String = "",
+) -> ShaderModule? {
+  self.create_shader_module(
+    ShaderModuleDescriptor::new(label~, next_in_chain=[
+      ShaderSourceWGSL(ShaderSourceWGSL::new(code~)),
+    ]),
+  )
+}

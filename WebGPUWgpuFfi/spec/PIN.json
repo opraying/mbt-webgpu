@@ -1,0 +1,34 @@
+{
+  "wgpuNativeTag": "holt-wgpu30-589e6ca-extras",
+  "wgpuNative": {
+    "repository": "https://github.com/gfx-rs/wgpu-native",
+    "baseCommit": "589e6caa4e9fa5596f601e82ca5d3937a1afc829",
+    "patchDir": "gpu/native/wgpu_ffi/native/patches",
+    "srcDir": "scratchpad/wgpu-native-30/src",
+    "patches": [
+      {
+        "file": "wgpu-core-30.patch",
+        "sha256": "ac4062759df68116d04d56fd6a98139ade4fdda55d8c71cde371c1eef7e6c988"
+      },
+      {
+        "file": "holt-extras.patch",
+        "sha256": "e8656cd4fd7dfec1c8199eda09a523b31de18368fd08950cf02b687a08f216e7"
+      }
+    ],
+    "version": "0x1e000101",
+    "libSha256": {
+      "macos-aarch64": "ac5a20ea5145e79d64e7b108441f947432b2810e0880179308e032a39d516768",
+      "ios-aarch64-simulator": "fc06885d5674bf0975e93a598b29cd6808ee50698fad50464ca8845790279adc",
+      "ios-aarch64": "4f00c60db4c727412ab33758b35cdaf2de5b68be105103fb9f848adedafb5084",
+      "linux-x86_64": "35cfcf881a22ad058a151d7658597dcff8dca273a78e74147f9997bb3d8d3520",
+      "linux-aarch64": "e13674e6f58e9de257c4b285b8c8d9a2a731dcb9715484923b88a9f068dcf0c6",
+      "macos-x86_64": "5d7dc767942167cb30f3ac763fcf1f261843ac265a8d41476bc949aaef6f5042",
+      "android-aarch64": "62727f751c3960cd87ebbd3691c29493483f10c68b08da4a83dced81991617f0",
+      "windows-x86_64-gnu": "727541f6082890bdb408d42da5c3d9c3131aa9445308ddae7a3647ce5e08b2bd",
+      "windows-x86_64-msvc": "999302b89b6b504f36bbacc7ec724595857c6464871ce9ba76c5e515cd835e95"
+    }
+  },
+  "webgpuHeadersCommit": "673658bc2bd70ec39fc55ebe6bb0173cf6d0a603",
+  "wgpuYmlRef": "589e6caa4e9fa5596f601e82ca5d3937a1afc829",
+  "wgpuYmlNote": "ffi/wgpu.yml at 589e6ca is byte-identical to the previously pinned 6f7d734b and stale against that commit's wgpu.h (no memory_hints enum, DeviceExtras has only trace_path); gpu/native/wgpu_ffi/spec/overlay.json adds what is missing."
+}
