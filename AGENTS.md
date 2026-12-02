@@ -1,26 +1,24 @@
 # webgpu (`mbt-webgpu`)
 
-Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`, `0.5.0`): `WebGPU` (`native+js`, zero FFI), `WebGPUWgpuFfi` + `WebGPUNative` (`native` over `wgpu-native`), and `WebGPUBrowser` (`js` over `opraying/js/WebGPU`).
+Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`): zero-FFI `native+js` `WebGPU/`, native `wgpu-native` (`WebGPUWgpuFfi/`, `WebGPUNative/`), and browser `WebGPUBrowser/` (`js` over `opraying/js/WebGPU`).
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `WebGPU/` | Zero-FFI `native+js` W3C WebGPU typed API (`GpuContext`, `GpuDevice`, `GpuBuffer`, `GpuTexture`, `GpuRenderPipeline`, `GpuComputePipeline`, `GpuCommandEncoder`), spec IR, HGP1 frame batch protocol, `GpuSurfaceSource`/`GpuSurfaceHost`, `GpuExecutor` trait, and `FakeExecutor`. |
-| `WebGPUWgpuFfi/` | Spec-generated `webgpu.h` + `wgpu.h` C FFI bindings over `wgpu-native` with vendored `include/webgpu/{webgpu.h,wgpu.h}` (`supported_targets = "native"`). |
-| `WebGPUNative/` | `WgpuExecutor` and `WgpuRuntime` mapping neutral `GpuSurfaceSource` to Metal / Vulkan / D3D12 / Readback (`supported_targets = "native"`). |
-| `WebGPUBrowser/` | `WebGpuExecutor` over browser `navigator.gpu` (`opraying/js@0.2.0`, `supported_targets = "js"`). |
-| `examples/` | Runnable sample applications (`examples/hello`). |
-| `tests/` | Isolated multi-platform real-GPU E2E suites (`conformance`, `js_e2e_client`, `apple_e2e`, `linux_e2e`, `win32_e2e`, `android_e2e`) excluded from published SDK archives. |
-| `scripts/` | `webgpu-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `test-platform-e2e.sh`, `api-snapshot.sh`, `check-mbt-idioms.mjs`. |
+| `WebGPU/` | Zero-FFI `native+js` W3C WebGPU typed API, spec IR, HGP1 frame batch protocol, `GpuSurfaceSource`/`GpuExecutor`, `FakeExecutor` |
+| `WebGPUWgpuFfi/`, `WebGPUNative/` | `webgpu.h`+`wgpu.h` C FFI over `wgpu-native` and `WgpuExecutor`/`WgpuRuntime` (`native`) |
+| `WebGPUBrowser/` | `WebGpuExecutor` over browser `navigator.gpu` (`js` over `opraying/js`) |
+| `examples/`, `tests/` | `examples/hello`; isolated multi-platform real-GPU E2E suites (`tests/{conformance,js_e2e_client,apple_e2e,linux_e2e,win32_e2e,android_e2e}`) |
+| `scripts/` | `webgpu-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `check-mbt-idioms.mjs`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `test-platform-e2e.sh`, `api-snapshot.sh` |
+| `BUILD.md`, `README.md` | Build, `wgpu-native`, and real-GPU E2E cookbook |
 
 ## Invariants
 
-- **Strict target isolation**: `WebGPU` is zero-FFI `native+js`; `WebGPUWgpuFfi` + `WebGPUNative` are `native`; `WebGPUBrowser` is `js`.
-- **Consumer neutrality**: Zero consumer-specific internal names or machine-local paths in source files or docs.
-- **No generated TypeScript or JavaScript in git**: `check-tree.sh` rejects any `.ts`/`.js`/`.mts`/`.cjs` files outside `scripts/`.
-- **Single-process checking**: `./scripts/webgpu-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `js`), never per-package loops.
-- **No machine-local paths**: Resolve tools via `PATH`, `MOON_HOME`, `WGPU_NATIVE_DIR`, and `API_BASELINE_DIR`.
+- **Strict target isolation**: `WebGPU/` is zero-FFI `native+js`; `WebGPUWgpuFfi/` + `WebGPUNative/` are `native`; `WebGPUBrowser/` is `js`.
+- **Consumer neutrality & tree hygiene**: Zero consumer-specific names; zero tracked `.ts`/`.js`/`.mts`/`.cjs` outside `scripts/` (`check-tree.sh`).
+- **Single-process checking & loop bans**: `./scripts/webgpu-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `js`). Never loop `for p in ...; moon check`, never `rm -rf _build` first, and never run `ci.sh` per save.
+- **No machine-local paths or credentials**: Resolve tools via `PATH`, `MOON_HOME`, `WGPU_NATIVE_DIR`, and `API_BASELINE_DIR`.
 
 ## Forced Recipes
 
@@ -36,7 +34,7 @@ Unified W3C WebGPU API & multi-backend runtime for MoonBit (`opraying/webgpu`, `
 | R14 | Force generate hook | `./scripts/webgpu-build.sh generate --force` | `rm -rf _build` |
 | R15 | Targeted generate hook | `./scripts/webgpu-build.sh generate <Pkg>` | ad-hoc scripts |
 
-## Emitter and Performance Guardrails
+## Guardrails
 
 - **Write-if-changed**: `prebuild.mbtx` only rewrites staged headers when bytes differ, and `moon info` / `moonfmt` remain idempotent so warm `moon check` stays incremental.
 - **Regression check**: After modifying build or packaging scripts, run `../../mbt-platforms/verify-script-ux.sh` and `../../mbt-platforms/bench-platforms.py --help`.
