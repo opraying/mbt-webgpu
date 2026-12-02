@@ -651,3 +651,40 @@ pub const STAGE_COMPUTE : UInt32 = 0x4
 ///|
 /// `GPUColorWrite.ALL`.
 pub const COLOR_WRITE_ALL : UInt32 = 0xf
+
+///|
+/// Swapchain presentation synchronization mode for a `GpuCanvasContext`.
+#derive(Eq, Debug)
+pub(all) enum PresentMode {
+  AutoVsync
+  Fifo
+  FifoRelaxed
+  Mailbox
+  Immediate
+}
+
+///|
+/// Parse a WebGPU-style presentation mode string (`"auto-vsync"`, `"fifo"`,
+/// `"fifo-relaxed"`, `"mailbox"`, or `"immediate"`).
+pub fn PresentMode::parse(name : String) -> PresentMode? {
+  match name.to_lower() {
+    "auto-vsync" | "auto" => Some(AutoVsync)
+    "fifo" => Some(Fifo)
+    "fifo-relaxed" => Some(FifoRelaxed)
+    "mailbox" => Some(Mailbox)
+    "immediate" => Some(Immediate)
+    _ => None
+  }
+}
+
+///|
+/// Return the canonical lowercase name of this presentation mode.
+pub fn PresentMode::name(self : PresentMode) -> String {
+  match self {
+    AutoVsync => "auto-vsync"
+    Fifo => "fifo"
+    FifoRelaxed => "fifo-relaxed"
+    Mailbox => "mailbox"
+    Immediate => "immediate"
+  }
+}

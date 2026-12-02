@@ -32,7 +32,7 @@ fn main {
 }
 ```
 
-Replace `FakeExecutor` with the native or browser executor when a real device is present. Run the example with `moon run examples/hello`.
+Replace `FakeExecutor` with the native or browser executor when a real device is present. Run the headless smoke example with `moon run examples/hello`, launch the visible Apple live GPU showcase windows (`macOS`, `iOS`, `visionOS`, `tvOS`, `watchOS Simulator`) with `./examples/apple_window/run.sh --all-apple`, or launch the Android Vulkan showcase with `./examples/android_window/run.sh --run`.
 
 ## Backends
 

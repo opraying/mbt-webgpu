@@ -1,0 +1,15 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/webgpu_apple_window/macos"
+
+// Values
+
+// Errors
+
+// Types and methods
+type LaunchOpts
+
+type MacDemo
+
+// Type aliases
+
+// Traits

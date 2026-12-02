@@ -37,6 +37,72 @@ fn texture_formats(
 }
 
 ///|
+fn from_wgpu_format(format : @webgpu.TextureFormat) -> @gpu.TextureFormat? {
+  match format {
+    BGRA8Unorm => Some(BGRA8Unorm)
+    BGRA8UnormSrgb => Some(BGRA8UnormSrgb)
+    RGBA8Unorm => Some(RGBA8Unorm)
+    RGBA8UnormSrgb => Some(RGBA8UnormSrgb)
+    RGBA16Float => Some(RGBA16Float)
+    RGB10A2Unorm => Some(RGB10A2Unorm)
+    _ => None
+  }
+}
+
+///|
+fn from_wgpu_present_mode(mode : @webgpu.PresentMode) -> @gpu.PresentMode? {
+  match mode {
+    Fifo => Some(Fifo)
+    FifoRelaxed => Some(FifoRelaxed)
+    Mailbox => Some(Mailbox)
+    Immediate => Some(Immediate)
+    _ => None
+  }
+}
+
+///|
+fn negotiate_present_mode(
+  requested : @gpu.PresentMode,
+  supported : Array[@webgpu.PresentMode],
+) -> @webgpu.PresentMode {
+  match requested {
+    Immediate =>
+      if supported.contains(Immediate) {
+        Immediate
+      } else if supported.contains(Mailbox) {
+        Mailbox
+      } else if supported.contains(FifoRelaxed) {
+        FifoRelaxed
+      } else {
+        Fifo
+      }
+    Mailbox =>
+      if supported.contains(Mailbox) {
+        Mailbox
+      } else if supported.contains(Immediate) {
+        Immediate
+      } else if supported.contains(FifoRelaxed) {
+        FifoRelaxed
+      } else {
+        Fifo
+      }
+    FifoRelaxed =>
+      if supported.contains(FifoRelaxed) {
+        FifoRelaxed
+      } else {
+        Fifo
+      }
+    AutoVsync =>
+      if supported.contains(FifoRelaxed) {
+        FifoRelaxed
+      } else {
+        Fifo
+      }
+    Fifo => Fifo
+  }
+}
+
+///|
 /// Bytes per texel of the formats a region or a read-back texture can have.
 fn bytes_per_texel(format : @gpu.TextureFormat) -> UInt32 {
   match format {

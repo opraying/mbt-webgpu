@@ -1,0 +1,16 @@
+import {
+  "moonbitlang/core/env",
+  "opraying/webgpu_apple_window" @showcase,
+  "opraying/objc2/Objc2Runtime",
+  "opraying/objc2/CoreFoundation",
+  "opraying/objc2/Foundation",
+  "opraying/objc2/UIKit",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "watch_stub.c" ],
+)

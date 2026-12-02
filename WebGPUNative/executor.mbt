@@ -50,6 +50,8 @@ priv struct RegionSlot {
   mut alpha_opaque : Bool
   /// When `false`, `present_surface` skips full-screen snapshot copies.
   mut preserve_drawing_buffer : Bool
+  /// Requested swapchain synchronization mode.
+  mut present_mode : @gpu.PresentMode
   /// The offscreen texture; `None` for a direct surface region.
   mut texture : @webgpu.Texture?
   mut surface : RegionSurface?
@@ -131,7 +133,9 @@ struct WgpuExecutor {
   /// Filled by the device's uncaptured-error callback.
   uncaptured : Array[@gpu.GpuErrorReport]
   uncaptured_error_token : UInt64
+  submitted : Ref[UInt64]
   completed : Ref[UInt64]
+  pending_work_done : Ref[Bool]
   mut released : Bool
 }
 
@@ -175,12 +179,47 @@ pub fn WgpuExecutor::new(
     None => @webgpu.create_instance()
   }
   guard instance_opt is Some(instance) else { gpu_fail("wgpu: no instance") }
-  let adapter = match instance.request_adapter_sync() {
-    Ok(adapter) => adapter
-    Err(message) => {
-      instance.release()
-      gpu_fail("wgpu: no adapter: \{message}")
+  let probe_surface : @webgpu.Surface? = match host {
+    Some(h) => {
+      let src = match h.gpu_surface_source(1) {
+        Some(s) => Some(s)
+        None => h.gpu_surface_source(0)
+      }
+      match src {
+        Some(s) => create_surface_on_instance(instance, s)
+        None => None
+      }
     }
+    None => None
+  }
+  let high_perf_opts = @webgpu.RequestAdapterOptions::new(
+    power_preference=HighPerformance,
+    compatible_surface=probe_surface,
+  )
+  let adapter = match instance.request_adapter_sync(options=high_perf_opts) {
+    Ok(adapter) => adapter
+    Err(_) => {
+      let fallback_opts = @webgpu.RequestAdapterOptions::new(
+        power_preference=HighPerformance,
+      )
+      match instance.request_adapter_sync(options=fallback_opts) {
+        Ok(adapter) => adapter
+        Err(_) =>
+          match instance.request_adapter_sync() {
+            Ok(adapter) => adapter
+            Err(message) => {
+              if probe_surface is Some(s) {
+                s.release()
+              }
+              instance.release()
+              gpu_fail("wgpu: no adapter: \{message}")
+            }
+          }
+      }
+    }
+  }
+  if probe_surface is Some(s) {
+    s.release()
   }
   let adapter_features = adapter.get_features().features
   let adapter_limits = adapter.get_limits()
@@ -301,7 +340,9 @@ pub fn WgpuExecutor::new(
     frame: 0,
     uncaptured,
     uncaptured_error_token,
+    submitted: { val: 0, },
     completed: { val: 0, },
+    pending_work_done: { val: false, },
     released: false,
   }
 }
@@ -353,9 +394,9 @@ fn WgpuExecutor::submit_encoder(
   encoder : @webgpu.CommandEncoder,
 ) -> Unit raise @gpu.GpuError {
   defer encoder.release()
-  let buffer = created(encoder.finish(), "CommandEncoder::finish")
+  let buffer = created(encoder.finish_unlabeled(), "CommandEncoder::finish")
   defer buffer.release()
-  self.queue.submit([buffer])
+  self.queue.submit_one(buffer)
 }
 
 ///|

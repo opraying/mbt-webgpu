@@ -410,6 +410,10 @@ pub(open) trait GpuExecutor {
   fn release_compute_pipeline(Self, handle : UInt32) -> Unit = _
   /// Toggle whether a surface region preserves presented frames in a readback snapshot.
   fn region_set_preserve_drawing_buffer(Self, region : UInt32, preserve : Bool) -> Unit = _
+  /// Query hardware swapchain capabilities for a platform surface node.
+  fn surface_capabilities(Self, node_id : Int32) -> SurfaceCapabilities = _
+  /// Configure the presentation synchronization mode for a surface region.
+  fn region_set_present_mode(Self, region : UInt32, mode : PresentMode) -> Unit = _
 }
 
 ///|
@@ -453,5 +457,21 @@ impl GpuExecutor with fn region_set_preserve_drawing_buffer(
   _region,
   _preserve,
 ) {
+  ()
+}
+
+///|
+impl GpuExecutor with fn surface_capabilities(_self, _node_id) {
+  {
+    formats: [BGRA8Unorm, RGBA8Unorm],
+    present_modes: [AutoVsync, Fifo],
+    alpha_opaque_supported: true,
+    alpha_premultiplied_supported: true,
+    usages: TEXTURE_USAGE_RENDER_ATTACHMENT | TEXTURE_USAGE_COPY_SRC,
+  }
+}
+
+///|
+impl GpuExecutor with fn region_set_present_mode(_self, _region, _mode) {
   ()
 }

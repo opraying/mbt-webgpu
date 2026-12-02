@@ -7,7 +7,7 @@ preferred_target = "js"
 supported_targets = "js"
 
 import {
-  "opraying/webgpu@0.5.0",
+  "opraying/webgpu@0.6.0",
   "opraying/webgpu_conformance@0.1.0",
   "opraying/js@0.2.0",
 }

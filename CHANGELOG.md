@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- **Surface Capabilities & Presentation Modes (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:
+  - Added `PresentMode` (`AutoVsync`, `Fifo`, `FifoRelaxed`, `Mailbox`, `Immediate`), `SurfaceCapabilities`, `GpuDevice::{surface_capabilities, preferred_surface_format}`, `GpuCanvasContext::{present_mode, set_present_mode}`, and `GpuExecutor::{surface_capabilities, region_set_present_mode}`; `GpuDevice::get_canvas_context` now defaults `format` to `preferred_surface_format(node_id)`.
+- **Zero-Allocation Hot-Path Native FFI & Binary Writer (`WebGPU`, `WebGPUWgpuFfi`, `WebGPUNative`)**:
+  - Added `ByteWriter` (`WebGPU/byte_writer.mbt`) for reusable `FixedArray[Byte]` uniform/vertex packing with zero-copy `bytes_view()`, and added `WebGPUWgpuFfi/fast_ffi.{c,mbt}` (`Queue::{write_buffer_view, submit_one, submit_slice}`, `Device::{create_command_encoder_unlabeled, poll_fast}`, `CommandEncoder::{finish_unlabeled, begin_compute_pass_unlabeled, begin_render_pass_1color}`, `RenderPassEncoder::set_bind_group_slice`, `ComputePassEncoder::set_bind_group_slice`, `Surface::get_current_texture_fast`), wired into `WebGPUNative`.
+- **Multi-Platform Live Window Showcases (`examples/`)**:
+  - Added `examples/apple_window` (`macOS` AppKit, `iOS` / `visionOS` / `tvOS` / `watchOS Simulator` UIKit Metal `:direct` + HUD) and `examples/android_window` (`Android` NativeActivity `ANativeWindow` Vulkan `:direct` + HUD).
+
 ## 0.5.0
 
 - **Memory & GPU Resource Lifecycle (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:

@@ -1,0 +1,20 @@
+import {
+  "moonbitlang/core/math",
+  "moonbitlang/core/ref",
+  "opraying/webgpu/WebGPU" @gpu,
+  "opraying/webgpu/WebGPUNative" @native,
+  "opraying/jni/JniRuntime",
+  "opraying/jni/AndroidApp",
+  "opraying/jni/AndroidUtil",
+  "opraying/jni/AndroidView",
+  "opraying/jni/AndroidWidget",
+  "opraying/jni/JavaLang",
+}
+
+pkgtype(kind: "foreign_library")
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "entry.c" ],
+)

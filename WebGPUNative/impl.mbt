@@ -48,15 +48,14 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn pop_error_scope_poll(
 
 ///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn poll(self) {
-  let _ = self.device.poll(false)
+  let _ = self.device.poll_fast(false)
   self.instance.process_events()
 }
 
 ///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn wait_async(self, on_done) {
-  let _ = self.device.poll(true)
+  let _ = self.device.poll_fast(true)
   self.instance.process_events()
-  let _ = @webgpu.drain_callbacks()
   on_done()
 }
 
@@ -465,10 +464,10 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn write_buffer(
   offset,
   data,
 ) {
-  self.queue.write_buffer(
+  self.queue.write_buffer_view(
     lookup(self.buffers, handle, "buffer"),
     offset,
-    bytes_view_to_bytes_fast(data),
+    data,
   )
 }
 
@@ -914,12 +913,14 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_encoder(
   label,
 ) {
   self.abandon_recording(encoder)
-  let native = created(
-    self.device.create_command_encoder(
-      descriptor=@webgpu.CommandEncoderDescriptor::new(label=label_of(label)),
-    ),
-    "create_command_encoder",
-  )
+  let native_opt = match label {
+    None => self.device.create_command_encoder_unlabeled()
+    Some(_) =>
+      self.device.create_command_encoder(
+        descriptor=@webgpu.CommandEncoderDescriptor::new(label=label_of(label)),
+      )
+  }
+  let native = created(native_opt, "create_command_encoder")
   self.recordings[encoder] = { encoder: native, render: None, compute: None, }
 }
 
@@ -1065,6 +1066,34 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_render_pass(
   desc,
 ) {
   let recording = self.recording(encoder)
+  if desc.label is None &&
+    desc.color_attachments.length() == 1 &&
+    desc.color_attachments[0] is Some(attachment) &&
+    desc.depth_stencil_attachment is None &&
+    desc.timestamp_writes is None &&
+    desc.occlusion_query_set is None {
+    let view = self.resolve_view(attachment.view, true)
+    let resolve_target = match attachment.resolve_target {
+      Some(rv) => Some(self.resolve_view(rv, true))
+      None => None
+    }
+    recording.render = Some(
+      created(
+        recording.encoder.begin_render_pass_1color(
+          view,
+          resolve_target,
+          load_op(attachment.load),
+          store_op(attachment.store),
+          attachment.clear.r,
+          attachment.clear.g,
+          attachment.clear.b,
+          attachment.clear.a,
+        ),
+        "begin_render_pass",
+      ),
+    )
+    return
+  }
   let colors = []
   for attachment in desc.color_attachments {
     match attachment {
@@ -1182,7 +1211,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn render_command(
         lookup(self.render_pipelines, pipeline, "render pipeline"),
       )
     SetBindGroup(index~, group~, dynamic_offsets~) =>
-      pass.set_bind_group(index, Some(self.bind_group(group)), dynamic_offsets)
+      pass.set_bind_group_slice(
+        index,
+        Some(self.bind_group(group)),
+        dynamic_offsets[:],
+      )
     SetVertexBuffer(slot~, buffer~, offset~, size~) =>
       pass.set_vertex_buffer(
         slot,
@@ -1257,6 +1290,15 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn begin_compute_pass(
   desc,
 ) {
   let recording = self.recording(encoder)
+  if desc.label is None && desc.timestamp_writes is None {
+    recording.compute = Some(
+      created(
+        recording.encoder.begin_compute_pass_unlabeled(),
+        "begin_compute_pass",
+      ),
+    )
+    return
+  }
   let timestamp_writes = match desc.timestamp_writes {
     None => None
     Some(writes) =>
@@ -1300,7 +1342,11 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn compute_command(
         lookup(self.compute_pipelines, pipeline, "compute pipeline"),
       )
     SetBindGroup(index~, group~, dynamic_offsets~) =>
-      pass.set_bind_group(index, Some(self.bind_group(group)), dynamic_offsets)
+      pass.set_bind_group_slice(
+        index,
+        Some(self.bind_group(group)),
+        dynamic_offsets[:],
+      )
     DispatchWorkgroups(x~, y~, z~) => pass.dispatch_workgroups(x, y, z)
     DispatchWorkgroupsIndirect(buffer~, offset~) =>
       pass.dispatch_workgroups_indirect(
@@ -1382,9 +1428,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn finish_encoder(
     pass.end()
     pass.release()
   }
-  let native = recording.encoder.finish(
-    descriptor=@webgpu.CommandBufferDescriptor::new(),
-  )
+  let native = recording.encoder.finish_unlabeled()
   self.command_buffers[command_buffer] = created(
     native, "CommandEncoder::finish",
   )
@@ -1396,30 +1440,49 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn queue_submit(
   command_buffers,
   serial,
 ) {
-  let natives = []
-  for handle in command_buffers {
+  if command_buffers.length() == 1 {
+    let handle = command_buffers[0]
     if self.command_buffers.get(handle) is Some(native) {
       self.command_buffers.remove(handle)
-      natives.push(native)
+      self.queue.submit_one(native)
+      native.release()
+    }
+  } else {
+    let natives = []
+    for handle in command_buffers {
+      if self.command_buffers.get(handle) is Some(native) {
+        self.command_buffers.remove(handle)
+        natives.push(native)
+      }
+    }
+    self.queue.submit_slice(natives[:])
+    for native in natives {
+      native.release()
     }
   }
-  self.queue.submit(natives)
-  for native in natives {
-    native.release()
+  if serial > self.submitted.val {
+    self.submitted.val = serial
   }
-  let completed = self.completed
-  let _ = self.queue.on_submitted_work_done(fn(_, _) {
-    if serial > completed.val {
-      completed.val = serial
-    }
-  })
-  // Non-blocking poll drains completed work-done callbacks so pure compute loops
-  // never accumulate unbounded callback closures or C event nodes.
-  let _ = self.device.poll(false)
 }
 
 ///|
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn completed_serial(self) {
+  if self.completed.val >= self.submitted.val {
+    return self.completed.val
+  }
+  if !self.pending_work_done.val {
+    self.pending_work_done.val = true
+    let target = self.submitted.val
+    let completed = self.completed
+    let pending = self.pending_work_done
+    let _ = self.queue.on_submitted_work_done(fn(_, _) {
+      if target > completed.val {
+        completed.val = target
+      }
+      pending.val = false
+    })
+  }
+  let _ = self.device.poll_fast(false)
   self.completed.val
 }
 
@@ -1511,6 +1574,43 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn region_set_preserve_drawing_b
     slot.preserve_drawing_buffer = preserve
     if !preserve && slot.surface is Some(surface) {
       release_snapshot(surface)
+    }
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn surface_capabilities(
+  self,
+  node_id,
+) {
+  self.query_surface_capabilities(node_id)
+}
+
+///|
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn region_set_present_mode(
+  self,
+  region,
+  mode,
+) {
+  if self.regions.get(region) is Some(slot) {
+    if slot.present_mode != mode {
+      slot.present_mode = mode
+      if slot.surface is Some(surface) &&
+        surface.direct &&
+        surface.config is Some(config) {
+        self.present_surface(region, surface)
+        self.configure_surface(
+          surface,
+          config.format,
+          config.view_formats,
+          slot.usage,
+          config.width,
+          config.height,
+          slot.alpha_opaque,
+          slot.preserve_drawing_buffer,
+          mode,
+        )
+      }
     }
   }
 }

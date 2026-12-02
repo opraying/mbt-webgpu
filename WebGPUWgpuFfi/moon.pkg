@@ -16,5 +16,5 @@ options(
       "stub-cc-flags": "-I_build/wgpu-include -I../_build/wgpu-include -I../../_build/wgpu-include",
     },
   },
-  "native-stub": [ "glue.gen.c" ],
+  "native-stub": [ "glue.gen.c", "fast_ffi.c" ],
 )

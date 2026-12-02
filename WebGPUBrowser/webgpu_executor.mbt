@@ -905,6 +905,10 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn present_frame(_self) {
 }
 
 ///|
+extern "js" fn js_preferred_canvas_format() -> String =
+  #| () => (typeof navigator !== 'undefined' && navigator.gpu && typeof navigator.gpu.getPreferredCanvasFormat === 'function') ? String(navigator.gpu.getPreferredCanvasFormat()) : ''
+
+///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_set_preserve_drawing_buffer(
   self,
   region,
@@ -912,5 +916,31 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_set_preserve_drawing
 ) {
   if self.regions.get(region) is Some(slot) {
     slot.preserve_drawing_buffer = preserve
+  }
+}
+
+///|
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn surface_capabilities(
+  _self,
+  _node_id,
+) {
+  let pref = match @gpu.TextureFormat::parse(js_preferred_canvas_format()) {
+    Some(f) if f.is_canvas_format() => f
+    _ => @gpu.TextureFormat::BGRA8Unorm
+  }
+  let alt : @gpu.TextureFormat = if pref == @gpu.TextureFormat::BGRA8Unorm {
+    @gpu.TextureFormat::RGBA8Unorm
+  } else {
+    @gpu.TextureFormat::BGRA8Unorm
+  }
+  {
+    formats: [pref, alt, @gpu.TextureFormat::RGBA16Float],
+    present_modes: [@gpu.PresentMode::AutoVsync, @gpu.PresentMode::Fifo],
+    alpha_opaque_supported: true,
+    alpha_premultiplied_supported: true,
+    usages: @gpu.TEXTURE_USAGE_RENDER_ATTACHMENT |
+    @gpu.TEXTURE_USAGE_COPY_SRC |
+    @gpu.TEXTURE_USAGE_COPY_DST |
+    @gpu.TEXTURE_USAGE_TEXTURE_BINDING,
   }
 }

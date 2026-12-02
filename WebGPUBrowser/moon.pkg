@@ -2,8 +2,8 @@
 // over `opraying/js/WebGPU` (`navigator.gpu`, `js`-only).
 import {
   "opraying/webgpu/WebGPU" @gpu,
-  "opraying/js/WebGPU" @WebGPU,
-  "opraying/js/JsRuntime" @JsRuntime,
+  "opraying/js/WebGPU",
+  "opraying/js/JsRuntime",
 }
 
 supported_targets = "js"

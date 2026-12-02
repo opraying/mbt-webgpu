@@ -835,3 +835,32 @@ test "Metal: multi-region GpuCanvasContext on shared WgpuRuntime with Readback h
   canvas2.unconfigure()
   assert_eq(runtime.region_paths().length(), 0)
 }
+
+///|
+test "zero-copy write_buffer_view non-zero slice and ByteWriter on real Metal GPU" {
+  let exec = @WebGPUNative.WgpuExecutor::new()
+  defer exec.destroy()
+  let device = @gpu.GpuDevice::new(exec)
+  let w = @gpu.ByteWriter::new(capacity=32)
+  w.put_u32(10U)
+  w.put_u32(20U)
+  w.put_u32(30U)
+  w.put_u32(40U)
+  w.put_u32(50U)
+  w.put_u32(60U)
+  let backing = w.bytes_view()
+  let buf = device.create_buffer(
+    size=16UL,
+    usage=@gpu.BUFFER_USAGE_COPY_SRC | @gpu.BUFFER_USAGE_COPY_DST,
+    label="slice-test",
+  )
+  // Upload non-zero slice [8:20] (30, 40, 50) at buffer offset 4
+  buf.write(backing[0:4], offset=0UL)
+  buf.write(backing[8:20], offset=4UL)
+  let out = buf.read()
+  assert_eq([u32_le(out, 0), u32_le(out, 4), u32_le(out, 8), u32_le(out, 12)], [
+    10U, 30U, 40U, 50U,
+  ])
+  assert_eq(device.take_uncaptured_errors(), [])
+  buf.destroy()
+}

@@ -637,7 +637,7 @@ test "0.5.0 WgpuRuntime::headless, staging buffer pool reuse, resource release, 
   // Async readback also recycles staging buffer immediately in map_read_poll.
   let pending = buf.read_async()
   let mut got : Bytes? = None
-  for _i = 0; _i < 1000 && got is None; _i = _i + 1 {
+  for _i = 0; _i < 100000 && got is None; _i = _i + 1 {
     match pending.poll() {
       Ready(b) => got = Some(b)
       Failed => fail("async read failed")

@@ -144,7 +144,7 @@ let cb_uncaptured_error : Map[UInt64, (Device?, ErrorType, String) -> Unit] = Ma
 )
 
 ///|
-let cb_last_uncaptured_token : Ref[UInt64] = { val: 0UL }
+let cb_last_uncaptured_token : Ref[UInt64] = { val: 0UL, }
 
 ///|
 fn cb_register_uncaptured_error(

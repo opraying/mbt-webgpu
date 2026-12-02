@@ -7,7 +7,7 @@
 ///|
 /// Returns the `opraying/webgpu` module version string.
 pub fn version() -> String {
-  "0.5.0"
+  "0.6.0"
 }
 
 ///|
@@ -543,6 +543,30 @@ pub fn GpuDevice::preferred_canvas_format(self : GpuDevice) -> TextureFormat {
     TextureFormat::BGRA8Unorm
   } else {
     region_format
+  }
+}
+
+///|
+/// Query hardware swapchain capabilities for the UI surface bound to `node_id`.
+pub fn GpuDevice::surface_capabilities(
+  self : GpuDevice,
+  node_id : Int32,
+) -> SurfaceCapabilities {
+  self.executor.surface_capabilities(node_id)
+}
+
+///|
+/// Return the hardware-preferred native swapchain format for surface `node_id`,
+/// falling back to `preferred_canvas_format()` when no surface is mounted yet.
+pub fn GpuDevice::preferred_surface_format(
+  self : GpuDevice,
+  node_id : Int32,
+) -> TextureFormat {
+  let caps = self.executor.surface_capabilities(node_id)
+  if caps.formats.length() > 0 {
+    caps.formats[0]
+  } else {
+    self.preferred_canvas_format()
   }
 }
 
@@ -1695,6 +1719,9 @@ pub fn GpuRenderPass::set_pipeline(
 }
 
 ///|
+let empty_u32_offsets : Array[UInt32] = []
+
+///|
 /// Bind a bind group at slot `index`.
 pub fn GpuRenderPass::set_bind_group(
   self : GpuRenderPass,
@@ -1707,7 +1734,11 @@ pub fn GpuRenderPass::set_bind_group(
     SetBindGroup(
       index~,
       group=group.handle,
-      dynamic_offsets=dynamic_offsets.to_owned(),
+      dynamic_offsets=if dynamic_offsets.length() == 0 {
+        empty_u32_offsets
+      } else {
+        dynamic_offsets.to_owned()
+      },
     ),
   )
 }
@@ -1956,7 +1987,11 @@ pub fn GpuComputePass::set_bind_group(
     SetBindGroup(
       index~,
       group=group.handle,
-      dynamic_offsets=dynamic_offsets.to_owned(),
+      dynamic_offsets=if dynamic_offsets.length() == 0 {
+        empty_u32_offsets
+      } else {
+        dynamic_offsets.to_owned()
+      },
     ),
   )
 }
@@ -2039,6 +2074,7 @@ pub struct GpuCanvasContext {
   mut configured : Bool
   mut alpha_opaque : Bool
   mut preserve_drawing_buffer : Bool
+  priv mut present_mode : PresentMode
 }
 
 ///|
@@ -2054,7 +2090,7 @@ pub fn GpuDevice::get_canvas_context(
 ) -> GpuCanvasContext raise GpuError {
   let resolved_format = match format {
     Some(f) => f
-    None => self.preferred_canvas_format()
+    None => self.preferred_surface_format(node_id)
   }
   let default_usage = TEXTURE_USAGE_RENDER_ATTACHMENT |
     TEXTURE_USAGE_COPY_SRC |
@@ -2079,6 +2115,7 @@ pub fn GpuDevice::get_canvas_context(
     configured: false,
     alpha_opaque: true,
     preserve_drawing_buffer: true,
+    present_mode: AutoVsync,
   }
   ctx.configure(
     width~,
@@ -2128,6 +2165,7 @@ pub fn GpuCanvasContext::configure(
     self.region,
     self.preserve_drawing_buffer,
   )
+  self.device.executor.region_set_present_mode(self.region, self.present_mode)
   self.width = width
   self.height = height
   self.format = next_format
@@ -2238,6 +2276,26 @@ pub fn GpuCanvasContext::set_preserve_drawing_buffer(
       self.region,
       preserve,
     )
+  }
+}
+
+///|
+/// Return the configured presentation synchronization mode for this canvas.
+pub fn GpuCanvasContext::present_mode(self : GpuCanvasContext) -> PresentMode {
+  self.present_mode
+}
+
+///|
+/// Set the presentation synchronization mode (`Fifo`, `FifoRelaxed`, `Mailbox`,
+/// `Immediate`, or `AutoVsync`). Backends negotiate the closest supported mode
+/// from hardware surface capabilities.
+pub fn GpuCanvasContext::set_present_mode(
+  self : GpuCanvasContext,
+  mode : PresentMode,
+) -> Unit {
+  self.present_mode = mode
+  if self.configured {
+    self.device.executor.region_set_present_mode(self.region, mode)
   }
 }
 

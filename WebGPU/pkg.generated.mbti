@@ -455,6 +455,23 @@ type BufferRecord
 
 type BundleRecord
 
+pub struct ByteWriter {
+  // private fields
+}
+pub fn ByteWriter::bytes_view(Self) -> BytesView
+pub fn ByteWriter::clear(Self) -> Unit
+pub fn ByteWriter::length(Self) -> Int32
+pub fn ByteWriter::new(capacity? : Int32) -> Self
+pub fn ByteWriter::put_f32(Self, Float) -> Unit
+pub fn ByteWriter::put_f32_double(Self, Double) -> Unit
+pub fn ByteWriter::put_f32_slice(Self, ArrayView[Float]) -> Unit
+pub fn ByteWriter::put_f32x2(Self, Float, Float) -> Unit
+pub fn ByteWriter::put_f32x4(Self, Float, Float, Float, Float) -> Unit
+pub fn ByteWriter::put_i32(Self, Int32) -> Unit
+pub fn ByteWriter::put_u32(Self, UInt32) -> Unit
+pub fn ByteWriter::put_u8(Self, Byte) -> Unit
+pub fn ByteWriter::reserve(Self, Int32) -> Unit
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Color {
   r : Double
@@ -759,6 +776,7 @@ pub struct GpuCanvasContext {
   mut configured : Bool
   mut alpha_opaque : Bool
   mut preserve_drawing_buffer : Bool
+  // private fields
 }
 pub fn GpuCanvasContext::alpha_opaque(Self) -> Bool
 pub fn GpuCanvasContext::configure(Self, width~ : UInt32, height~ : UInt32, format? : TextureFormat, usage? : UInt32, view_formats? : ArrayView[TextureFormat]) -> Unit raise GpuError
@@ -766,11 +784,13 @@ pub fn GpuCanvasContext::format(Self) -> TextureFormat
 pub fn GpuCanvasContext::get_current_texture_view(Self, desc? : TextureViewDescriptor) -> GpuTextureView raise GpuError
 pub fn GpuCanvasContext::height(Self) -> UInt32
 pub fn GpuCanvasContext::node_id(Self) -> Int32
+pub fn GpuCanvasContext::present_mode(Self) -> PresentMode
 pub fn GpuCanvasContext::preserve_drawing_buffer(Self) -> Bool
 pub async fn GpuCanvasContext::read_rgba8_async(Self) -> Bytes raise GpuError
 pub fn GpuCanvasContext::read_rgba8_begin(Self) -> GpuPendingRead raise GpuError
 pub fn GpuCanvasContext::region_handle(Self) -> UInt32
 pub fn GpuCanvasContext::set_alpha_opaque(Self, Bool) -> Unit raise GpuError
+pub fn GpuCanvasContext::set_present_mode(Self, PresentMode) -> Unit
 pub fn GpuCanvasContext::set_preserve_drawing_buffer(Self, Bool) -> Unit
 pub fn GpuCanvasContext::unconfigure(Self) -> Unit
 pub fn GpuCanvasContext::width(Self) -> UInt32
@@ -858,11 +878,13 @@ pub fn GpuDevice::poll(Self) -> Unit
 pub fn GpuDevice::pop_error_scope(Self) -> Array[GpuErrorReport]
 pub async fn GpuDevice::pop_error_scope_async(Self) -> Array[GpuErrorReport] noraise
 pub fn GpuDevice::preferred_canvas_format(Self) -> TextureFormat
+pub fn GpuDevice::preferred_surface_format(Self, Int32) -> TextureFormat
 pub fn GpuDevice::push_error_scope(Self) -> Unit
 pub fn GpuDevice::read_buffer(Self, GpuBuffer, offset? : UInt64, size? : UInt64) -> Bytes raise GpuError
 pub fn GpuDevice::read_texture_rgba8(Self, GpuTexture) -> Bytes raise GpuError
 pub fn GpuDevice::submit(Self, ArrayView[GpuCommandBuffer]) -> UInt64
 pub async fn GpuDevice::submitted_work_done(Self) -> Unit noraise
+pub fn GpuDevice::surface_capabilities(Self, Int32) -> SurfaceCapabilities
 pub fn GpuDevice::take_uncaptured_errors(Self) -> Array[GpuErrorReport]
 pub fn GpuDevice::write_buffer(Self, GpuBuffer, BytesView, offset? : UInt64) -> Unit raise GpuError
 pub fn GpuDevice::write_texture(Self, GpuTexture, BytesView, bytes_per_row~ : UInt32, width? : UInt32, height? : UInt32, depth_or_array_layers? : UInt32, mip_level? : UInt32, x? : UInt32, y? : UInt32, z? : UInt32) -> Unit raise GpuError
@@ -1228,6 +1250,17 @@ pub(all) struct PipelineLayoutDescriptor {
 type PipelineRecord
 
 #derive(Eq, @debug.Debug)
+pub(all) enum PresentMode {
+  AutoVsync
+  Fifo
+  FifoRelaxed
+  Mailbox
+  Immediate
+}
+pub fn PresentMode::name(Self) -> String
+pub fn PresentMode::parse(String) -> Self?
+
+#derive(Eq, @debug.Debug)
 pub(all) struct PrimitiveState {
   topology : PrimitiveTopology
   strip_index_format : IndexFormat?
@@ -1531,6 +1564,15 @@ pub(all) struct SubmitGpuFrame {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct SurfaceCapabilities {
+  formats : Array[TextureFormat]
+  present_modes : Array[PresentMode]
+  alpha_opaque_supported : Bool
+  alpha_premultiplied_supported : Bool
+  usages : UInt32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum TextureAspect {
   All
   StencilOnly
@@ -1755,6 +1797,8 @@ pub(open) trait GpuExecutor {
   fn release_render_pipeline(Self, UInt32) -> Unit = _
   fn release_compute_pipeline(Self, UInt32) -> Unit = _
   fn region_set_preserve_drawing_buffer(Self, UInt32, Bool) -> Unit = _
+  fn surface_capabilities(Self, Int32) -> SurfaceCapabilities = _
+  fn region_set_present_mode(Self, UInt32, PresentMode) -> Unit = _
 }
 
 pub(open) trait GpuSurfaceHost {

@@ -7,7 +7,8 @@
 ///|
 /// The formats a surface may be configured with directly.
 fn surface_native(format : @gpu.TextureFormat) -> Bool {
-  format is (BGRA8Unorm | BGRA8UnormSrgb | RGBA16Float)
+  format
+  is (BGRA8Unorm | BGRA8UnormSrgb | RGBA8Unorm | RGBA8UnormSrgb | RGBA16Float)
 }
 
 ///|
@@ -40,10 +41,8 @@ fn WgpuExecutor::host_size(
 }
 
 ///|
-/// `Instance::create_surface` for a platform source; `None` for a host that
-/// takes pixels or owns WebGPU itself.
-fn WgpuExecutor::create_surface(
-  self : WgpuExecutor,
+fn create_surface_on_instance(
+  instance : @webgpu.Instance,
   source : @gpu.GpuSurfaceSource,
 ) -> @webgpu.Surface? {
   let chained : @webgpu.Chained? = match source {
@@ -79,12 +78,99 @@ fn WgpuExecutor::create_surface(
   }
   match chained {
     Some(link) =>
-      self.instance.create_surface(
+      instance.create_surface(
         @webgpu.SurfaceDescriptor::new(label="webgpu region", next_in_chain=[
           link,
         ]),
       )
     None => None
+  }
+}
+
+///|
+/// `Instance::create_surface` for a platform source; `None` for a host that
+/// takes pixels or owns WebGPU itself.
+fn WgpuExecutor::create_surface(
+  self : WgpuExecutor,
+  source : @gpu.GpuSurfaceSource,
+) -> @webgpu.Surface? {
+  create_surface_on_instance(self.instance, source)
+}
+
+///|
+fn WgpuExecutor::query_surface_capabilities(
+  self : WgpuExecutor,
+  node_id : Int32,
+) -> @gpu.SurfaceCapabilities {
+  let mut existing_surface : @webgpu.Surface? = None
+  for _, slot in self.regions {
+    if slot.target is Surface(node_id=id) && id == node_id {
+      if slot.surface is Some(s) {
+        existing_surface = Some(s.surface)
+        break
+      }
+    }
+  }
+  let mut temp_surface : @webgpu.Surface? = None
+  let target_surface : @webgpu.Surface? = match existing_surface {
+    Some(s) => Some(s)
+    None =>
+      match self.host_source(node_id) {
+        Some(source) => {
+          temp_surface = self.create_surface(source)
+          temp_surface
+        }
+        None => None
+      }
+  }
+  defer (if temp_surface is Some(s) { s.release() })
+  match target_surface {
+    Some(surf) =>
+      match surf.get_capabilities(self.adapter) {
+        Some(caps) => {
+          let formats : Array[@gpu.TextureFormat] = []
+          for f in caps.formats {
+            if from_wgpu_format(f) is Some(gf) && !formats.contains(gf) {
+              formats.push(gf)
+            }
+          }
+          let present_modes : Array[@gpu.PresentMode] = []
+          for pm in caps.present_modes {
+            if from_wgpu_present_mode(pm) is Some(gpm) &&
+              !present_modes.contains(gpm) {
+              present_modes.push(gpm)
+            }
+          }
+          if present_modes.is_empty() {
+            present_modes.push(Fifo)
+          }
+          {
+            formats,
+            present_modes,
+            alpha_opaque_supported: caps.alpha_modes.contains(Opaque),
+            alpha_premultiplied_supported: caps.alpha_modes.contains(
+              Premultiplied,
+            ),
+            usages: caps.usages.bits().to_uint(),
+          }
+        }
+        None =>
+          {
+            formats: [],
+            present_modes: [Fifo],
+            alpha_opaque_supported: true,
+            alpha_premultiplied_supported: false,
+            usages: @gpu.TEXTURE_USAGE_RENDER_ATTACHMENT,
+          }
+      }
+    None =>
+      {
+        formats: [],
+        present_modes: [Fifo],
+        alpha_opaque_supported: true,
+        alpha_premultiplied_supported: false,
+        usages: @gpu.TEXTURE_USAGE_RENDER_ATTACHMENT,
+      }
   }
 }
 
@@ -124,6 +210,8 @@ fn WgpuExecutor::configure_surface(
   width : UInt32,
   height : UInt32,
   alpha_opaque : Bool,
+  preserve_drawing_buffer : Bool,
+  requested_present_mode : @gpu.PresentMode,
 ) -> Unit {
   if width == 0 || height == 0 {
     surface.config = None
@@ -140,15 +228,24 @@ fn WgpuExecutor::configure_surface(
     Auto
   }
   let allowed = caps.map(fn(c) { c.usages.bits() }).unwrap_or(0x10UL)
-  // COPY_SRC so Metal clears CAMetalLayer framebufferOnly and a blit from
-  // the drawable is defined (wgpu-hal 30: framebufferOnly iff usage is
-  // COLOR_TARGET alone). RENDER_ATTACHMENT is required to draw.
+  // Only force COPY_SRC when preserve_drawing_buffer is enabled so Metal
+  // keeps CAMetalLayer framebufferOnly = YES and Vulkan swapchains avoid
+  // extra transfer flags when snapshots are disabled.
+  let copy_bit = if preserve_drawing_buffer {
+    @webgpu.TextureUsage::copy_src().bits()
+  } else {
+    0UL
+  }
   let usage = (
       usage.to_uint64() |
       @webgpu.TextureUsage::render_attachment().bits() |
-      @webgpu.TextureUsage::copy_src().bits()
+      copy_bit
     ) &
     allowed
+  let present_modes = caps.map(fn(c) { c.present_modes }).unwrap_or([])
+  let present_mode = negotiate_present_mode(
+    requested_present_mode, present_modes,
+  )
   let config = @webgpu.SurfaceConfiguration::new(
     device=self.device,
     format~,
@@ -157,7 +254,7 @@ fn WgpuExecutor::configure_surface(
     height~,
     view_formats~,
     alpha_mode~,
-    present_mode=Fifo,
+    present_mode~,
   )
   surface.surface.configure(config)
   surface.config = Some(config)
@@ -329,7 +426,7 @@ fn WgpuExecutor::acquire(
       release_snapshot(surface)
     }
   }
-  let mut acquired = surface.surface.get_current_texture()
+  let mut acquired = surface.surface.get_current_texture_fast()
   if acquired.status is (Outdated | Lost) && surface.config is Some(config) {
     if acquired.texture is Some(texture) {
       texture.release()
@@ -354,7 +451,7 @@ fn WgpuExecutor::acquire(
       release_stand_in(surface)
       release_snapshot(surface)
     }
-    acquired = surface.surface.get_current_texture()
+    acquired = surface.surface.get_current_texture_fast()
   }
   match (acquired.status, acquired.texture) {
     (SuccessOptimal, Some(texture)) => {
@@ -501,6 +598,9 @@ fn WgpuExecutor::allocate_region(
       preserve_drawing_buffer: existing
       .map(fn(s) { s.preserve_drawing_buffer })
       .unwrap_or(true),
+      present_mode: existing
+      .map(fn(s) { s.present_mode })
+      .unwrap_or(@gpu.PresentMode::AutoVsync),
       texture: None,
       surface,
       readback,
@@ -519,6 +619,12 @@ fn WgpuExecutor::allocate_region(
     s.usages = next_usages
     s.direct = next_direct
     if next_direct {
+      let preserve = existing
+        .map(fn(slot) { slot.preserve_drawing_buffer })
+        .unwrap_or(true)
+      let pmode = existing
+        .map(fn(slot) { slot.present_mode })
+        .unwrap_or(@gpu.PresentMode::AutoVsync)
       self.configure_surface(
         s,
         texture_format(desc.format),
@@ -527,6 +633,8 @@ fn WgpuExecutor::allocate_region(
         desc.width,
         desc.height,
         desc.alpha_opaque,
+        preserve,
+        pmode,
       )
     } else {
       s.config = None
@@ -558,6 +666,7 @@ fn WgpuExecutor::allocate_region(
         view_formats: desc.view_formats,
         alpha_opaque: desc.alpha_opaque,
         preserve_drawing_buffer: true,
+        present_mode: @gpu.PresentMode::AutoVsync,
         texture: next_texture,
         surface,
         readback,
@@ -726,8 +835,10 @@ fn WgpuExecutor::present_staged(
         .get_capabilities(self.adapter)
         .map(fn(c) { c.formats })
         .unwrap_or([])
-      let format : @webgpu.TextureFormat = if formats.contains(BGRA8Unorm) ||
-        formats.is_empty() {
+      let preferred = texture_format(slot.format)
+      let format : @webgpu.TextureFormat = if formats.contains(preferred) {
+        preferred
+      } else if formats.contains(BGRA8Unorm) || formats.is_empty() {
         BGRA8Unorm
       } else if formats.contains(RGBA8Unorm) {
         RGBA8Unorm
@@ -742,6 +853,8 @@ fn WgpuExecutor::present_staged(
         width,
         height,
         slot.alpha_opaque,
+        slot.preserve_drawing_buffer,
+        slot.present_mode,
       )
       format
     }
@@ -813,63 +926,79 @@ pub fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
   if self.released {
     return
   }
-  let handles = self.regions.keys().collect()
-  handles.sort()
-  for region in handles {
-    guard self.regions.get(region) is Some(slot) else { continue }
-    let dirty = slot.dirty
-    slot.dirty = false
-    guard slot.target is Surface(node_id~) else { continue }
-    match (slot.texture, slot.surface) {
-      (None, Some(surface)) => self.present_surface(region, surface)
-      (Some(texture), _) if dirty => {
-        if slot.surface is None && !slot.readback {
-          // The node's layer may have been mounted after the region.
-          match self.host_source(node_id) {
-            Some(Readback) => slot.readback = true
-            Some(source) =>
-              if self.create_surface(source) is Some(surface) {
-                slot.surface = Some({
-                  surface,
-                  node_id,
-                  direct: false,
-                  usages: 0,
-                  config: None,
-                  current: None,
-                  stand_in: None,
-                  snapshot: None,
-                  snapshot_width: 0U,
-                  snapshot_height: 0U,
-                  snapshot_format: Undefined,
-                  skipping: false,
-                  occluded: false,
-                  needs_reconfigure: false,
-                })
-              }
-            None => ()
-          }
-        }
-        if slot.readback {
-          self.present_readback(slot, node_id, texture)
-        } else if slot.surface is Some(surface) {
-          self.present_staged(slot, node_id, surface, texture) catch {
-            error =>
-              self.uncaptured.push({
-                kind: Internal,
-                message: "present region \{region}: \{error.message()}",
-              })
-          }
-        }
-      }
-      _ => ()
+  let region_count = self.regions.length()
+  if region_count == 1 {
+    for region, slot in self.regions {
+      self.present_region_slot(region, slot)
+    }
+  } else if region_count > 1 {
+    let handles = self.regions.keys().collect()
+    handles.sort()
+    for region in handles {
+      guard self.regions.get(region) is Some(slot) else { continue }
+      self.present_region_slot(region, slot)
     }
   }
   for _, native in self.frame_views {
     native.release()
   }
   self.frame_views.clear()
-  let _ = self.device.poll(false)
+  let _ = self.device.poll_fast(false)
   self.frame = self.frame + 1
+}
+
+///|
+fn WgpuExecutor::present_region_slot(
+  self : WgpuExecutor,
+  region : UInt32,
+  slot : RegionSlot,
+) -> Unit {
+  let dirty = slot.dirty
+  slot.dirty = false
+  guard slot.target is Surface(node_id~) else { return }
+  match (slot.texture, slot.surface) {
+    (None, Some(surface)) => self.present_surface(region, surface)
+    (Some(texture), _) if dirty => {
+      if slot.surface is None && !slot.readback {
+        // The node's layer may have been mounted after the region.
+        match self.host_source(node_id) {
+          Some(Readback) => slot.readback = true
+          Some(source) =>
+            if self.create_surface(source) is Some(surface) {
+              slot.surface = Some({
+                surface,
+                node_id,
+                direct: false,
+                usages: 0,
+                config: None,
+                current: None,
+                stand_in: None,
+                snapshot: None,
+                snapshot_width: 0U,
+                snapshot_height: 0U,
+                snapshot_format: Undefined,
+                skipping: false,
+                occluded: false,
+                needs_reconfigure: false,
+              })
+            }
+          None => ()
+        }
+      }
+      if slot.readback {
+        self.present_readback(slot, node_id, texture)
+      } else if slot.surface is Some(surface) {
+        self.present_staged(slot, node_id, surface, texture) catch {
+          error =>
+            self.uncaptured.push({
+              kind: Internal,
+              message: "present region \{region}: \{error.message()}",
+            })
+        }
+      }
+    }
+    _ => ()
+  }
 }
 
 ///|

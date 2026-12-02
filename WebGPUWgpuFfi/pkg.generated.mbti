@@ -395,13 +395,16 @@ pub fn CommandBufferDescriptor::new(next_in_chain? : Array[Chained], label? : St
 pub type CommandEncoder
 pub fn CommandEncoder::add_ref(Self) -> Unit
 pub fn CommandEncoder::begin_compute_pass(Self, descriptor? : ComputePassDescriptor) -> ComputePassEncoder?
+pub fn CommandEncoder::begin_compute_pass_unlabeled(Self) -> ComputePassEncoder?
 pub fn CommandEncoder::begin_render_pass(Self, RenderPassDescriptor) -> RenderPassEncoder?
+pub fn CommandEncoder::begin_render_pass_1color(Self, TextureView, TextureView?, LoadOp, StoreOp, Double, Double, Double, Double) -> RenderPassEncoder?
 pub fn CommandEncoder::clear_buffer(Self, Buffer, UInt64, UInt64) -> Unit
 pub fn CommandEncoder::copy_buffer_to_buffer(Self, Buffer, UInt64, Buffer, UInt64, UInt64) -> Unit
 pub fn CommandEncoder::copy_buffer_to_texture(Self, TexelCopyBufferInfo, TexelCopyTextureInfo, Extent3D) -> Unit
 pub fn CommandEncoder::copy_texture_to_buffer(Self, TexelCopyTextureInfo, TexelCopyBufferInfo, Extent3D) -> Unit
 pub fn CommandEncoder::copy_texture_to_texture(Self, TexelCopyTextureInfo, TexelCopyTextureInfo, Extent3D) -> Unit
 pub fn CommandEncoder::finish(Self, descriptor? : CommandBufferDescriptor) -> CommandBuffer?
+pub fn CommandEncoder::finish_unlabeled(Self) -> CommandBuffer?
 pub fn CommandEncoder::from_raw(UInt64) -> Self?
 pub fn CommandEncoder::insert_debug_marker(Self, String) -> Unit
 pub fn CommandEncoder::pop_debug_group(Self) -> Unit
@@ -521,6 +524,7 @@ pub fn ComputePassEncoder::pop_debug_group(Self) -> Unit
 pub fn ComputePassEncoder::push_debug_group(Self, String) -> Unit
 pub fn ComputePassEncoder::release(Self) -> Unit
 pub fn ComputePassEncoder::set_bind_group(Self, UInt32, BindGroup?, Array[UInt32]) -> Unit
+pub fn ComputePassEncoder::set_bind_group_slice(Self, UInt32, BindGroup?, ArrayView[UInt32]) -> Unit
 pub fn ComputePassEncoder::set_immediates(Self, UInt32, Bytes) -> Unit
 pub fn ComputePassEncoder::set_label(Self, String) -> Unit
 pub fn ComputePassEncoder::set_pipeline(Self, ComputePipeline) -> Unit
@@ -603,6 +607,7 @@ pub fn Device::create_bind_group(Self, BindGroupDescriptor) -> BindGroup?
 pub fn Device::create_bind_group_layout(Self, BindGroupLayoutDescriptor) -> BindGroupLayout?
 pub fn Device::create_buffer(Self, BufferDescriptor) -> Buffer?
 pub fn Device::create_command_encoder(Self, descriptor? : CommandEncoderDescriptor) -> CommandEncoder?
+pub fn Device::create_command_encoder_unlabeled(Self) -> CommandEncoder?
 pub fn Device::create_compute_pipeline(Self, ComputePipelineDescriptor) -> ComputePipeline?
 pub fn Device::create_compute_pipeline_async(Self, ComputePipelineDescriptor, (CreatePipelineAsyncStatus, ComputePipeline?, String) -> Unit) -> Future
 pub fn Device::create_pipeline_layout(Self, PipelineLayoutDescriptor) -> PipelineLayout?
@@ -625,6 +630,7 @@ pub fn Device::get_native_metal_device(Self) -> UInt64
 pub fn Device::get_queue(Self) -> Queue?
 pub fn Device::has_feature(Self, FeatureName) -> Bool
 pub fn Device::poll(Self, Bool, submission_index? : UInt64) -> Bool
+pub fn Device::poll_fast(Self, Bool) -> Bool
 pub fn Device::pop_error_scope(Self, (PopErrorScopeStatus, ErrorType, String) -> Unit) -> Future
 pub fn Device::push_error_scope(Self, ErrorFilter) -> Unit
 pub fn Device::release(Self) -> Unit
@@ -1336,8 +1342,11 @@ pub fn Queue::release(Self) -> Unit
 pub fn Queue::set_label(Self, String) -> Unit
 pub fn Queue::submit(Self, Array[CommandBuffer]) -> Unit
 pub fn Queue::submit_for_index(Self, Array[CommandBuffer]) -> UInt64
+pub fn Queue::submit_one(Self, CommandBuffer) -> Unit
+pub fn Queue::submit_slice(Self, ArrayView[CommandBuffer]) -> Unit
 pub fn Queue::to_raw(Self) -> UInt64
 pub fn Queue::write_buffer(Self, Buffer, UInt64, Bytes) -> Unit
+pub fn Queue::write_buffer_view(Self, Buffer, UInt64, BytesView) -> Unit
 pub fn Queue::write_texture(Self, TexelCopyTextureInfo, Bytes, TexelCopyBufferLayout, Extent3D) -> Unit
 
 pub(all) struct QueueDescriptor {
@@ -1467,6 +1476,7 @@ pub fn RenderPassEncoder::pop_debug_group(Self) -> Unit
 pub fn RenderPassEncoder::push_debug_group(Self, String) -> Unit
 pub fn RenderPassEncoder::release(Self) -> Unit
 pub fn RenderPassEncoder::set_bind_group(Self, UInt32, BindGroup?, Array[UInt32]) -> Unit
+pub fn RenderPassEncoder::set_bind_group_slice(Self, UInt32, BindGroup?, ArrayView[UInt32]) -> Unit
 pub fn RenderPassEncoder::set_blend_constant(Self, Color) -> Unit
 pub fn RenderPassEncoder::set_immediates(Self, UInt32, Bytes) -> Unit
 pub fn RenderPassEncoder::set_index_buffer(Self, Buffer, IndexFormat, UInt64, UInt64) -> Unit
@@ -1744,6 +1754,7 @@ pub fn Surface::configure(Self, SurfaceConfiguration) -> Unit
 pub fn Surface::from_raw(UInt64) -> Self?
 pub fn Surface::get_capabilities(Self, Adapter) -> SurfaceCapabilities?
 pub fn Surface::get_current_texture(Self) -> SurfaceTexture
+pub fn Surface::get_current_texture_fast(Self) -> SurfaceTexture
 pub fn Surface::present(Self) -> Status
 pub fn Surface::release(Self) -> Unit
 pub fn Surface::set_label(Self, String) -> Unit

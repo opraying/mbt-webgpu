@@ -5,7 +5,7 @@
 
 name = "opraying/webgpu"
 
-version = "0.5.0"
+version = "0.6.0"
 
 repository = "https://github.com/opraying/mbt-webgpu"
 
@@ -13,15 +13,7 @@ readme = "README.md"
 
 license = "Apache-2.0"
 
-keywords = [
-  "webgpu",
-  "wgpu",
-  "gpu",
-  "graphics",
-  "compute",
-  "wgsl",
-  "moonbit",
-]
+keywords = [ "webgpu", "wgpu", "gpu", "graphics", "compute", "wgsl", "moonbit" ]
 
 preferred_target = "native"
 

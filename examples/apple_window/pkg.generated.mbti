@@ -1,0 +1,59 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/webgpu_apple_window"
+
+import {
+  "opraying/objc2/QuartzCore",
+  "opraying/webgpu/WebGPU",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AppleMetalHost {
+  // private fields
+}
+pub fn AppleMetalHost::device_name(Self) -> String
+pub fn AppleMetalHost::height_px(Self) -> UInt32
+pub fn AppleMetalHost::layer(Self) -> @QuartzCore.CAMetalLayer
+pub fn AppleMetalHost::layer_at(Self, Int32) -> @QuartzCore.CAMetalLayer
+pub fn AppleMetalHost::new(UInt32, UInt32, scale? : Double) -> Self
+pub fn AppleMetalHost::resize(Self, UInt32, UInt32, Double) -> Bool
+pub fn AppleMetalHost::resize_slot(Self, Int32, UInt32, UInt32, Double) -> Bool
+pub fn AppleMetalHost::scale(Self) -> Double
+pub fn AppleMetalHost::width_px(Self) -> UInt32
+pub impl @WebGPU.GpuSurfaceHost for AppleMetalHost
+
+pub struct ShowcaseRenderer {
+  // private fields
+}
+pub fn ShowcaseRenderer::adapter_label(Self) -> String
+pub fn ShowcaseRenderer::compact_hud_summary(Self) -> String
+pub fn ShowcaseRenderer::destroy(Self) -> Unit
+pub fn ShowcaseRenderer::error_count(Self) -> Int32
+pub fn ShowcaseRenderer::hud_summary(Self, String) -> String
+pub fn ShowcaseRenderer::is_animating(Self) -> Bool
+pub fn ShowcaseRenderer::is_multi_view(Self) -> Bool
+pub fn ShowcaseRenderer::layer(Self) -> @QuartzCore.CAMetalLayer
+pub fn ShowcaseRenderer::layer_at(Self, Int32) -> @QuartzCore.CAMetalLayer
+pub fn ShowcaseRenderer::new(UInt32, UInt32, scale? : Double) -> Self
+pub fn ShowcaseRenderer::next_scene(Self) -> Unit
+pub fn ShowcaseRenderer::one_line_status(Self) -> String
+pub fn ShowcaseRenderer::render_frame(Self, Double, Double, Double, Double) -> Unit
+pub fn ShowcaseRenderer::reset_time(Self) -> Unit
+pub fn ShowcaseRenderer::scene_index(Self) -> Int32
+pub fn ShowcaseRenderer::scene_name(Int32) -> String
+pub fn ShowcaseRenderer::set_animate(Self, Bool) -> Unit
+pub fn ShowcaseRenderer::set_multi_view(Self, Bool) -> Unit
+pub fn ShowcaseRenderer::set_scene(Self, Int32) -> Unit
+pub fn ShowcaseRenderer::set_speed(Self, Double) -> Unit
+pub fn ShowcaseRenderer::swapchain_path(Self) -> String
+pub fn ShowcaseRenderer::toggle_animate(Self) -> Bool
+pub fn ShowcaseRenderer::toggle_multi_view(Self) -> Bool
+pub fn ShowcaseRenderer::total_frames(Self) -> Int32
+pub fn ShowcaseRenderer::view_count(Self) -> Int32
+
+// Type aliases
+
+// Traits

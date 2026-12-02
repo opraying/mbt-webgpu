@@ -421,3 +421,14 @@ pub(all) struct ConfigureRegionRequest {
   view_formats : Array[TextureFormat]
   alpha_opaque : Bool
 }
+
+///|
+/// Hardware swapchain capabilities queried for a bound UI surface node.
+#derive(Eq, Debug)
+pub(all) struct SurfaceCapabilities {
+  formats : Array[TextureFormat]
+  present_modes : Array[PresentMode]
+  alpha_opaque_supported : Bool
+  alpha_premultiplied_supported : Bool
+  usages : UInt32
+}

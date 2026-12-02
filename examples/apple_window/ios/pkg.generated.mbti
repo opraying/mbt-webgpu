@@ -1,0 +1,13 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/webgpu_apple_window/ios"
+
+// Values
+
+// Errors
+
+// Types and methods
+type IosLiveState
+
+// Type aliases
+
+// Traits

@@ -1,6 +1,6 @@
 ///|
 test "WebGPU version string" {
-  assert_eq(@WebGPU.version(), "0.5.0")
+  assert_eq(@WebGPU.version(), "0.6.0")
 }
 
 ///|
@@ -426,13 +426,46 @@ test "0.5.0 resource release, getters, create_buffer_init, typed codecs, and sur
   assert_eq(fake.render_pipelines.length(), 0)
   assert_eq(fake.compute_pipelines.length(), 0)
 
-  // Surface options: preserve_drawing_buffer & alpha_opaque.
+  // Surface options: preserve_drawing_buffer, present_mode & alpha_opaque.
+  let caps = dev.surface_capabilities(7)
+  assert_true(caps.formats.length() >= 1)
+  assert_true(caps.present_modes.length() >= 1)
   let canvas = dev.get_canvas_context(7, width=32U, height=32U)
   assert_true(canvas.preserve_drawing_buffer())
   assert_true(canvas.alpha_opaque())
+  assert_eq(canvas.present_mode(), @WebGPU.PresentMode::AutoVsync)
+  canvas.set_present_mode(@WebGPU.PresentMode::Mailbox)
+  assert_eq(canvas.present_mode(), @WebGPU.PresentMode::Mailbox)
   canvas.set_preserve_drawing_buffer(false)
   assert_false(canvas.preserve_drawing_buffer())
   canvas.set_alpha_opaque(false)
   assert_false(canvas.alpha_opaque())
   canvas.unconfigure()
+}
+
+///|
+test "ByteWriter zero-copy little-endian encoding and PresentMode parsing" {
+  let w = @WebGPU.ByteWriter::new(capacity=16)
+  w.put_u32(0x1234_5678U)
+  w.put_f32(1.0)
+  w.put_f32x2(2.0, -3.5)
+  w.put_f32_slice([Float::from_double(4.0), Float::from_double(5.0)][:])
+  assert_eq(w.length(), 24)
+  let bv = w.bytes_view()
+  assert_eq(bv.length(), 24)
+  assert_eq(bv[0], b'\x78')
+  assert_eq(bv[1], b'\x56')
+  assert_eq(bv[2], b'\x34')
+  assert_eq(bv[3], b'\x12')
+  // Reuse without reallocation
+  w.clear()
+  assert_eq(w.length(), 0)
+  w.put_f32x4(1.0, 2.0, 3.0, 4.0)
+  assert_eq(w.length(), 16)
+  assert_eq(@WebGPU.PresentMode::parse("mailbox"), Some(@WebGPU.Mailbox))
+  assert_eq(
+    @WebGPU.PresentMode::parse("fifo-relaxed"),
+    Some(@WebGPU.FifoRelaxed),
+  )
+  assert_eq(@WebGPU.PresentMode::Immediate.name(), "immediate")
 }
