@@ -1,47 +1,43 @@
-# mbt-webgpu (`opraying/webgpu`)
+# opraying/webgpu
 
-Cross-target WebGPU stack for MoonBit (`supported_targets = "native+js"`, `preferred_target = "native"`):
+WebGPU for MoonBit, on `native` and `js`. The typed API is the same object model on a native GPU backend and in the browser: a device, a buffer, a texture, and a pass.
 
-- **`WebGPU`** (`native+js`, zero FFI): backend-independent WebGPU IR, enums, descriptors, handle tables, WGSL parser helpers, state machine, binary `HGP1` frame batch protocol, `GpuExecutor` & `GpuSurfaceHost` traits, `FakeExecutor`, and ergonomic W3C-style typed high-level API (`GpuContext`, `GpuDevice`, `GpuBuffer`, `GpuTexture`, `GpuRenderPass`, `GpuComputePass`, etc.).
-- **`WebGPUWgpuFfi`** (`native`): spec-generated C FFI bindings over `webgpu.h` + `wgpu.h` (`wgpu-native` static archive) plus synchronous polling helpers (`request_adapter_sync`, `request_device_sync`, `map_read_sync`, `create_shader_module_wgsl`).
-- **`WebGPUNative`** (`native`): `WgpuExecutor` and `WgpuRuntime` implementing `@WebGPU.GpuExecutor` over Metal, Vulkan, and Direct3D 12 via `wgpu-native`.
-- **`WebGPUBrowser`** (`js`): `WebGpuExecutor` implementing `@WebGPU.GpuExecutor` over browser `navigator.gpu` via `opraying/js/WebGPU`.
+Tests and headless tools use an in-process fake device. They do not need a GPU.
 
-## Quick Start
+## Scripts
+
+`./scripts/webgpu-build.sh` is the entry point: `generate`, `check`, and `test`. `./scripts/ci.sh` is the full gate. `./scripts/new-app.sh` scaffolds an example. Commands and invariants are in `AGENTS.md`.
+
+## Design
+
+The API follows the W3C WebGPU specification. Native execution links [wgpu-native](https://github.com/gfx-rs/wgpu-native) through a generated C layer. The browser execution uses `navigator.gpu` through `opraying/js`. Header pins live in `WebGPUWgpuFfi/spec/PIN.json`.
+
+## Example
+
+`examples/hello` creates a buffer on the fake device, writes a byte, and reads it back:
 
 ```moonbit
-// Works identically on WgpuExecutor (native Metal/Vulkan/DX12),
-// WebGpuExecutor (browser navigator.gpu), or FakeExecutor (headless tests).
-let ctx = @WebGPU.GpuContext::new(executor)
-let device = ctx.device()
-
-let buf = device.create_buffer(
-  size=16UL,
-  usage=@WebGPU.BUFFER_USAGE_STORAGE |
-    @WebGPU.BUFFER_USAGE_COPY_SRC |
-    @WebGPU.BUFFER_USAGE_COPY_DST,
-)
-buf.write(data)
+fn main {
+  let fake = @WebGPU.FakeExecutor::new()
+  let ctx = @WebGPU.GpuContext::new(fake)
+  let device = ctx.device()
+  let buf = device.create_buffer(
+    size=8UL,
+    usage=@WebGPU.BUFFER_USAGE_STORAGE | @WebGPU.BUFFER_USAGE_COPY_SRC | @WebGPU.BUFFER_USAGE_COPY_DST,
+    label="hello-buf",
+  ) catch { @WebGPU.GpuError(msg) => abort(msg) }
+  buf.write(b"\x2a\x00\x00\x00\x00\x00\x00\x00") catch {
+    @WebGPU.GpuError(msg) => abort(msg)
+  }
+}
 ```
 
-## Build & Test
+Replace `FakeExecutor` with the native or browser executor when a real device is present. Run the example with `moon run examples/hello`.
 
-```bash
-./scripts/webgpu-build.sh check
-./scripts/webgpu-build.sh test
-./scripts/webgpu-build.sh test --release
-./scripts/ci.sh
+## Backends
 
-# Real-GPU multi-platform E2E (17 W3C conformance suites, native + JS):
-./scripts/test-platform-e2e.sh --macos
-./scripts/test-platform-e2e.sh --ios-sim
-./scripts/test-platform-e2e.sh --linux-docker
-./scripts/test-platform-e2e.sh --android
-WEBGPU_WIN_SSH=user@windows-host ./scripts/test-platform-e2e.sh --windows
-```
-
-See [BUILD.md](BUILD.md) for `wgpu-native` kit resolution (`WGPU_NATIVE_DIR`, `vendor/wgpu-native/<target>`, and prebuild hook details).
+`WebGPU` is the shared IR and the typed API. `WebGPUWgpuFfi` and `WebGPUNative` are the native backend, over Metal, Vulkan, or Direct3D. `WebGPUBrowser` is `js` only.
 
 ## License
 
-Apache-2.0 — see [LICENSE](LICENSE).
+Apache-2.0. Copyright the opraying contributors.
