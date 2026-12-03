@@ -864,3 +864,76 @@ test "zero-copy write_buffer_view non-zero slice and ByteWriter on real Metal GP
   assert_eq(device.take_uncaptured_errors(), [])
   buf.destroy()
 }
+
+///|
+test "zero-copy write_texture_view non-256-aligned sub-slice and strided readback" {
+  let exec = @WebGPUNative.WgpuExecutor::new()
+  defer exec.destroy()
+  let device = @gpu.GpuDevice::new(exec)
+  let w = 5U
+  let h = 3U
+  let row_bytes = 20U
+  let tex = device.create_texture(
+    width=w,
+    height=h,
+    format=@gpu.TextureFormat::RGBA8Unorm,
+    usage=@gpu.TEXTURE_USAGE_COPY_DST | @gpu.TEXTURE_USAGE_COPY_SRC,
+    label="tight-slice-tex",
+  )
+  // Build a backing buffer with a 7-byte leading prefix and 5-byte trailing suffix
+  // so write_texture receives a non-zero-offset BytesView with tight 20-byte rows.
+  let prefix = 7
+  let payload_len = (row_bytes * h).reinterpret_as_int()
+  let raw = FixedArray::make(prefix + payload_len + 5, b'\xee')
+  for y = 0; y < 3; y = y + 1 {
+    for x = 0; x < 5; x = x + 1 {
+      let base = prefix + (y * 5 + x) * 4
+      raw[base] = (10 + x * 20).to_byte()
+      raw[base + 1] = (30 + y * 50).to_byte()
+      raw[base + 2] = (x + y * 10).to_byte()
+      raw[base + 3] = b'\xff'
+    }
+  }
+  let backing = raw.unsafe_reinterpret_as_bytes()
+  let slice = backing[prefix:prefix + payload_len]
+  device.write_texture(tex, slice, bytes_per_row=row_bytes, width=w, height=h)
+  let out = tex.read_rgba8()
+  assert_eq(out.length(), payload_len)
+  assert_eq(out, slice.to_owned())
+  assert_eq(device.take_uncaptured_errors(), [])
+  tex.destroy()
+}
+
+///|
+test "single-pass unaligned read_buffer and map_read_async slice on Metal" {
+  let exec = @WebGPUNative.WgpuExecutor::new()
+  defer exec.destroy()
+  let device = @gpu.GpuDevice::new(exec)
+  let data = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f"
+  let buf = device.create_buffer_init(
+    data[:],
+    usage=@gpu.BUFFER_USAGE_COPY_SRC | @gpu.BUFFER_USAGE_COPY_DST,
+    label="unaligned-read",
+  )
+  // Unaligned offset=3, size=7 (crosses 4-byte boundary on both ends)
+  let sync_slice = buf.read(offset=3UL, size=7UL)
+  assert_eq(sync_slice, b"\x03\x04\x05\x06\x07\x08\x09")
+  // Async map_read on unaligned range
+  let req_id = 77U
+  @gpu.GpuExecutor::map_read_begin(exec, req_id, buf.handle, 5UL, 6UL)
+  let mut got : Bytes? = None
+  for _ in 0..<10000 {
+    match @gpu.GpuExecutor::map_read_poll(exec, req_id) {
+      Ready(bytes) => {
+        got = Some(bytes)
+        break
+      }
+      Pending => @gpu.GpuExecutor::poll(exec)
+      Failed => fail("map_read_poll failed")
+    }
+  }
+  assert_eq(got, Some(b"\x05\x06\x07\x08\x09\x0a"))
+  @gpu.GpuExecutor::map_read_cancel(exec, req_id)
+  assert_eq(device.take_uncaptured_errors(), [])
+  buf.destroy()
+}

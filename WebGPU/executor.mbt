@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: higher-order
 /// `GPUSupportedLimits`, the members webgpu.rs reported (`webgpu_limits_json`),
 /// as `WGPULimits` fields. `maxBindGroupsPlusVertexBuffers` and
 /// `maxInterStageShaderComponents` are derived when encoded.

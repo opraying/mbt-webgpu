@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// Enum and descriptor conversion helpers between `@gpu` and `@WebGPU` (`supported_targets = "js"`).
 
 ///|
@@ -7,95 +8,90 @@ fn js_err(e : @JsRuntime.JsError) -> @gpu.GpuError {
 }
 
 ///|
-extern "js" fn js_new_obj() -> @JsRuntime.Any =
-  #| () => ({})
-
-///|
-extern "js" fn js_new_arr() -> @JsRuntime.Any =
-  #| () => []
-
-///|
-extern "js" fn js_arr_push(arr : @JsRuntime.Any, v : @JsRuntime.Any) -> Unit =
-  #| (a, v) => { a.push(v); }
-
-///|
-extern "js" fn js_u32(v : UInt32) -> @JsRuntime.Any =
-  #| (v) => (v >>> 0)
-
-///|
-extern "js" fn js_set(
-  obj : @JsRuntime.Any,
-  key : String,
-  val : @JsRuntime.Any,
-) -> Unit =
-  #| (o, k, v) => { o[k] = v; }
-
-///|
-extern "js" fn js_set_str(
-  obj : @JsRuntime.Any,
-  key : String,
-  val : String,
-) -> Unit =
-  #| (o, k, v) => { o[k] = v; }
-
-///|
-extern "js" fn js_set_bool(
-  obj : @JsRuntime.Any,
-  key : String,
-  val : Bool,
-) -> Unit =
-  #| (o, k, v) => { o[k] = v; }
-
-///|
-extern "js" fn js_set_int(
-  obj : @JsRuntime.Any,
-  key : String,
-  val : Int32,
-) -> Unit =
-  #| (o, k, v) => { o[k] = v; }
-
-///|
-extern "js" fn js_set_u32(
-  obj : @JsRuntime.Any,
-  key : String,
-  val : UInt32,
-) -> Unit =
-  #| (o, k, v) => { o[k] = (v >>> 0); }
-
-///|
-extern "js" fn js_set_f64(
-  obj : @JsRuntime.Any,
-  key : String,
-  val : Double,
-) -> Unit =
-  #| (o, k, v) => { o[k] = v; }
-
-///|
-extern "js" fn js_bytes_subarray(
-  bytes : Bytes,
-  start : Int32,
-  end : Int32,
-) -> @JsRuntime.Any =
-  #| (b, s, e) => b.subarray(s, e)
-
-///|
-fn bytes_view_to_uint8array(data : BytesView) -> @JsRuntime.Any {
-  let start = data.start_offset()
-  js_bytes_subarray(data.data(), start, start + data.length())
+fn js_new_obj() -> @JsRuntime.Any {
+  @JsRuntime.new_object()
 }
 
 ///|
-extern "js" fn js_gpu_error_kind_code(err : @JsRuntime.Any) -> Int32 =
-  #| (e) => {
-  #|   const name = e && e.constructor && e.constructor.name ? String(e.constructor.name) : '';
-  #|   if (name === 'GPUOutOfMemoryError') return 1;
-  #|   if (name === 'GPUInternalError') return 2;
-  #|   return 0;
-  #| }
+fn js_new_arr() -> @JsRuntime.Any {
+  @JsRuntime.new_array()
+}
 
 ///|
-extern "js" fn js_gpu_error_message(err : @JsRuntime.Any) -> String =
-  #| (e) => (e && typeof e.message === 'string') ? e.message : String(e)
+fn js_arr_push(arr : @JsRuntime.Any, v : @JsRuntime.Any) -> Unit {
+  ignore(arr.call("push", [v]))
+}
+
+///|
+fn js_u32(v : UInt32) -> @JsRuntime.Any {
+  @JsRuntime.u32_to_js(v)
+}
+
+///|
+fn js_set(obj : @JsRuntime.Any, key : String, val : @JsRuntime.Any) -> Unit {
+  obj.set(key, val)
+}
+
+///|
+fn js_set_str(obj : @JsRuntime.Any, key : String, val : String) -> Unit {
+  obj.set(key, @JsRuntime.any(val))
+}
+
+///|
+fn js_set_bool(obj : @JsRuntime.Any, key : String, val : Bool) -> Unit {
+  obj.set(key, @JsRuntime.any(val))
+}
+
+///|
+fn js_set_int(obj : @JsRuntime.Any, key : String, val : Int32) -> Unit {
+  obj.set(key, @JsRuntime.any(val))
+}
+
+///|
+fn js_set_u32(obj : @JsRuntime.Any, key : String, val : UInt32) -> Unit {
+  obj.set(key, @JsRuntime.u32_to_js(val))
+}
+
+///|
+fn js_set_f64(obj : @JsRuntime.Any, key : String, val : Double) -> Unit {
+  obj.set(key, @JsRuntime.any(val))
+}
+
+///|
+fn bytes_view_to_uint8array(data : BytesView) -> @JsRuntime.Any {
+  @JsRuntime.bytes_view_as_readonly_uint8_array(data)
+}
+
+///|
+fn js_gpu_error_kind_code(err : @JsRuntime.Any) -> Int32 {
+  if @JsRuntime.is_nullish(err) {
+    return 0
+  }
+  let ctor = err.get("constructor")
+  if @JsRuntime.is_nullish(ctor) {
+    return 0
+  }
+  let name = ctor.get("name")
+  if @JsRuntime.is_nullish(name) {
+    return 0
+  }
+  match name.to_string() {
+    "GPUOutOfMemoryError" => 1
+    "GPUInternalError" => 2
+    _ => 0
+  }
+}
+
+///|
+fn js_gpu_error_message(err : @JsRuntime.Any) -> String {
+  if !@JsRuntime.is_nullish(err) {
+    let msg = err.get("message")
+    if @JsRuntime.js_typeof(msg) == "string" {
+      return @JsRuntime.from_any(msg)
+    }
+  }
+  err.to_string()
+}
 
 ///|
 fn gpu_error_kind_from_js(err : @JsRuntime.Any) -> @gpu.GpuErrorKind {

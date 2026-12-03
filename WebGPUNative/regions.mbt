@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: raii-async
 /// Regions: an offscreen texture, or the platform surface of a `gpuSurface`
 /// node. A surface region renders straight into the acquired texture when
 /// the surface has the canvas format and the view's pixel size; otherwise it
@@ -284,6 +285,18 @@ fn release_snapshot(surface : RegionSurface) -> Unit {
 }
 
 ///|
+fn release_region_blit_cache(slot : RegionSlot) -> Unit {
+  if slot.blit_group is Some((group, _, _)) {
+    group.release()
+    slot.blit_group = None
+  }
+  if slot.blit_view is Some(view) {
+    view.release()
+    slot.blit_view = None
+  }
+}
+
+///|
 /// Copy `surface.current` into `surface.snapshot` so `readRegion*` can
 /// still see the pixels after present. An occluded frame leaves the last
 /// successful copy; a failed copy does not replace it with an empty texture.
@@ -318,7 +331,7 @@ fn WgpuExecutor::copy_current_to_snapshot(
     )
   }
   let encoder = created(
-    self.device.create_command_encoder(),
+    self.device.create_command_encoder_unlabeled(),
     "create_command_encoder",
   )
   encoder.copy_texture_to_texture(
@@ -602,6 +615,8 @@ fn WgpuExecutor::allocate_region(
       .map(fn(s) { s.present_mode })
       .unwrap_or(@gpu.PresentMode::AutoVsync),
       texture: None,
+      blit_view: None,
+      blit_group: None,
       surface,
       readback,
       dirty: false,
@@ -642,6 +657,7 @@ fn WgpuExecutor::allocate_region(
   }
   match existing {
     Some(slot) => {
+      release_region_blit_cache(slot)
       if slot.texture is Some(old_texture) {
         old_texture.destroy()
         old_texture.release()
@@ -668,6 +684,8 @@ fn WgpuExecutor::allocate_region(
         preserve_drawing_buffer: true,
         present_mode: @gpu.PresentMode::AutoVsync,
         texture: next_texture,
+        blit_view: None,
+        blit_group: None,
         surface,
         readback,
         dirty: false,
@@ -689,6 +707,7 @@ fn WgpuExecutor::demote_region(
   self.present_surface(region, surface)
   surface.direct = false
   release_snapshot(surface)
+  release_region_blit_cache(slot)
   let texture = self.create_region_texture(slot)
   slot.texture = Some(texture)
   let moved = []
@@ -712,6 +731,7 @@ fn WgpuExecutor::demote_region(
 fn WgpuExecutor::release_region(self : WgpuExecutor, region : UInt32) -> Unit {
   guard self.regions.get(region) is Some(slot) else { return }
   self.regions.remove(region)
+  release_region_blit_cache(slot)
   if slot.texture is Some(texture) {
     texture.destroy()
     texture.release()
@@ -869,47 +889,65 @@ fn WgpuExecutor::present_staged(
     surface.current = None
   }
   let (pipeline, layout) = self.blit_pipeline(format, slot.alpha_opaque)
-  let source = created(
-    texture.create_view(
-      descriptor=@webgpu.TextureViewDescriptor::new(
-        format=texture_format(unorm_twin(slot.format)),
-      ),
-    ),
-    "Texture::create_view",
-  )
-  defer source.release()
+  let source = match slot.blit_view {
+    Some(view) => view
+    None => {
+      let view = created(
+        texture.create_view(
+          descriptor=@webgpu.TextureViewDescriptor::new(
+            format=texture_format(unorm_twin(slot.format)),
+          ),
+        ),
+        "Texture::create_view",
+      )
+      slot.blit_view = Some(view)
+      view
+    }
+  }
+  let fmt_id = format.to_uint()
+  let group = match slot.blit_group {
+    Some((cached_group, cached_fmt, cached_opaque)) if cached_fmt == fmt_id &&
+      cached_opaque == slot.alpha_opaque => cached_group
+    old => {
+      if old is Some((old_group, _, _)) {
+        old_group.release()
+        slot.blit_group = None
+      }
+      let next_group = created(
+        self.device.create_bind_group(
+          @webgpu.BindGroupDescriptor::new(layout~, entries=[
+            @webgpu.BindGroupEntry::new(binding=0, texture_view=Some(source)),
+          ]),
+        ),
+        "create_bind_group",
+      )
+      slot.blit_group = Some((next_group, fmt_id, slot.alpha_opaque))
+      next_group
+    }
+  }
   let target_view = created(target.create_view(), "Texture::create_view")
   defer target_view.release()
-  let group = created(
-    self.device.create_bind_group(
-      @webgpu.BindGroupDescriptor::new(layout~, entries=[
-        @webgpu.BindGroupEntry::new(binding=0, texture_view=Some(source)),
-      ]),
-    ),
-    "create_bind_group",
-  )
-  defer group.release()
   let encoder = created(
-    self.device.create_command_encoder(),
+    self.device.create_command_encoder_unlabeled(),
     "create_command_encoder",
   )
   let mut encoder_submitted = false
   defer (if !encoder_submitted { encoder.release() })
   let pass = created(
-    encoder.begin_render_pass(
-      @webgpu.RenderPassDescriptor::new(color_attachments=[
-        @webgpu.RenderPassColorAttachment::new(
-          view=Some(target_view),
-          load_op=Clear,
-          store_op=Store,
-          clear_value=@webgpu.Color::new(r=0.0, g=0.0, b=0.0, a=0.0),
-        ),
-      ]),
+    encoder.begin_render_pass_1color(
+      target_view,
+      None,
+      Clear,
+      Store,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
     ),
     "begin_render_pass",
   )
   pass.set_pipeline(pipeline)
-  pass.set_bind_group(0, Some(group), [])
+  pass.set_bind_group_slice(0, Some(group), [][:])
   pass.draw(3, 1, 0, 0)
   pass.end()
   pass.release()

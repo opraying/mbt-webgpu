@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// Region handles start above every guest table so one handle word cannot be
 /// confused with another namespace.
 pub const REGION_HANDLE_BASE : UInt32 = 2_000_000

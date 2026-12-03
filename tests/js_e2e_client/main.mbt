@@ -12,11 +12,20 @@ extern "js" fn js_get_canvas_context(id : String) -> @JsRuntime.Any =
   #| }
 
 ///|
-extern "js" fn js_resize_canvas(id : String, w : UInt32, h : UInt32) -> Unit =
+extern "js" fn js_resize_canvas_raw(
+  id : String,
+  w : @JsRuntime.Any,
+  h : @JsRuntime.Any,
+) -> Unit =
   #| (id, w, h) => {
   #|   const el = typeof document !== "undefined" ? document.getElementById(id) : null;
   #|   if (el) { el.width = (w >>> 0); el.height = (h >>> 0); }
   #| }
+
+///|
+fn js_resize_canvas(id : String, w : UInt32, h : UInt32) -> Unit {
+  js_resize_canvas_raw(id, @JsRuntime.u32_to_js(w), @JsRuntime.u32_to_js(h))
+}
 
 ///|
 extern "js" fn js_is_nullish(v : @JsRuntime.Any) -> Bool =

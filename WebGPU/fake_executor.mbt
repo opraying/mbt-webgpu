@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: higher-order
 /// A [GpuExecutor] with no GPU, for tests and for running the protocol
 /// without a backend. It records every call in `calls` (one readable line
 /// each), keeps buffer contents so reads see writes, and captures the typed

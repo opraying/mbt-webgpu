@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// gpu's protocol enums and records as webgpu.h values. Usage, stage and
 /// color-write bits have the same values on both sides.
 

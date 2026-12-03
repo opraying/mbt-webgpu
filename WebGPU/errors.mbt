@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: sum-view
 /// A failed guest call. The dispatcher answers it as `{"__error": "gpu.<op>: <message>"}`,
 /// which the JS bridge throws.
 #derive(Eq, Debug)

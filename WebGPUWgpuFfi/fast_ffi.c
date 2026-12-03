@@ -144,3 +144,110 @@ uint64_t mbt_wgpu_fast_surface_get_current_texture(
 int32_t mbt_wgpu_fast_device_poll(WGPUDevice device, int32_t wait) {
   return wgpuDevicePoll(device, wait != 0, NULL) ? 1 : 0;
 }
+
+void mbt_wgpu_fast_queue_write_texture_slice(
+    WGPUQueue queue,
+    WGPUTexture texture,
+    uint32_t mip_level,
+    uint32_t origin_x,
+    uint32_t origin_y,
+    uint32_t origin_z,
+    uint32_t aspect,
+    moonbit_bytes_t data,
+    int32_t data_offset,
+    int32_t byte_len,
+    uint32_t bytes_per_row,
+    uint32_t rows_per_image,
+    uint32_t width,
+    uint32_t height,
+    uint32_t depth_or_array_layers) {
+  if (data_offset < 0 || byte_len < 0) return;
+  size_t total = (size_t)Moonbit_array_length(data);
+  size_t off = (size_t)data_offset;
+  size_t len = (size_t)byte_len;
+  if (off > total || len > total - off) return;
+
+  WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+  dst.texture = texture;
+  dst.mipLevel = mip_level;
+  dst.origin.x = origin_x;
+  dst.origin.y = origin_y;
+  dst.origin.z = origin_z;
+  dst.aspect = (WGPUTextureAspect)aspect;
+
+  WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+  layout.offset = 0;
+  layout.bytesPerRow = bytes_per_row;
+  layout.rowsPerImage = rows_per_image;
+
+  WGPUExtent3D extent = WGPU_EXTENT_3D_INIT;
+  extent.width = width;
+  extent.height = height;
+  extent.depthOrArrayLayers = depth_or_array_layers;
+
+  wgpuQueueWriteTexture(
+      queue,
+      &dst,
+      len > 0 ? (const uint8_t *)data + off : NULL,
+      len,
+      &layout,
+      &extent);
+}
+
+moonbit_bytes_t mbt_wgpu_fast_buffer_copy_mapped_rows(
+    WGPUBuffer buffer,
+    uint64_t map_offset,
+    uint64_t map_size,
+    uint64_t slice_offset,
+    uint32_t src_pitch,
+    uint32_t dst_row_len,
+    uint32_t rows,
+    int32_t *out_ok) {
+  if (out_ok != NULL) *out_ok = 0;
+  uint64_t dst_total = (uint64_t)dst_row_len * (uint64_t)rows;
+  if (dst_total > (uint64_t)INT32_MAX || slice_offset > map_size) {
+    return moonbit_make_bytes(0, 0);
+  }
+  uint64_t avail = map_size - slice_offset;
+  if (rows > 0 && dst_row_len > 0) {
+    uint64_t stride_span = (uint64_t)(rows - 1) * (uint64_t)src_pitch;
+    if (stride_span > avail || (uint64_t)dst_row_len > avail - stride_span) {
+      return moonbit_make_bytes(0, 0);
+    }
+  }
+  const uint8_t *p =
+      (const uint8_t *)wgpuBufferGetConstMappedRange(buffer, (size_t)map_offset, (size_t)map_size);
+  if (p == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (out_ok != NULL) *out_ok = 1;
+  if (dst_total == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t b = moonbit_make_bytes_raw((int32_t)dst_total);
+  const uint8_t *src = p + (size_t)slice_offset;
+  if (rows == 1 || src_pitch == dst_row_len) {
+    memcpy(b, src, (size_t)dst_total);
+  } else {
+    size_t row_bytes = (size_t)dst_row_len;
+    size_t pitch_bytes = (size_t)src_pitch;
+    for (uint32_t r = 0; r < rows; r++) {
+      memcpy(b + (size_t)r * row_bytes, src + (size_t)r * pitch_bytes, row_bytes);
+    }
+  }
+  return b;
+}
+
+void mbt_wgpu_fast_rpass_set_blend_constant(
+    WGPURenderPassEncoder pass,
+    double r,
+    double g,
+    double b,
+    double a) {
+  WGPUColor c = WGPU_COLOR_INIT;
+  c.r = r;
+  c.g = g;
+  c.b = b;
+  c.a = a;
+  wgpuRenderPassEncoderSetBlendConstant(pass, &c);
+}

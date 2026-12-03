@@ -1,3 +1,6 @@
+///|
+/// - **Overlay**: raii-async
+/// Command encoder and render/compute pass validation state helpers.
 // ---- encoders and passes ---------------------------------------------------
 
 ///|

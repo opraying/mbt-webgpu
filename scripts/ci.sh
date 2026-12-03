@@ -6,6 +6,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 echo "==> 1. tree integrity (scripts/check-tree.sh)"
 ./scripts/check-tree.sh
 
+echo "==> 1a. C & JS extern ABI gates (scripts/check-c-extern-abi.mjs + scripts/check-extern-abi.mjs)"
+node scripts/check-c-extern-abi.mjs --root .
+node scripts/check-extern-abi.mjs
+
 echo "==> 1b. MoonBit idiom & overlay ratchet (scripts/check-mbt-idioms.mjs)"
 node scripts/check-mbt-idioms.mjs
 

@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: sum-view
 /// The `passCommands` stream. A command is its opcode followed by its
 /// operands; every value is an f64 in the host's byte order (the guest writes
 /// a JS `Float64Array`). Opcodes match `OP_*` in webgpu/src/webgpu.ts and

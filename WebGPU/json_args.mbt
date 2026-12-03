@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// Field readers with serde_json's semantics, so a descriptor decodes the way
 /// webgpu.rs read it: `as_u64` is a non-negative whole number, `as_i64` any
 /// whole number, absent and wrong-typed values fall back to the default where

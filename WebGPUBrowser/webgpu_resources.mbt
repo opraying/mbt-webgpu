@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: raii-async
 /// Shader, bind group, pipeline, buffer, texture, sampler, and query resource
 /// management for `WebGpuExecutor` (`supported_targets = "js"`).
 
@@ -24,25 +25,47 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn shader_compilation_info(
 }
 
 ///|
-extern "js" fn js_comp_msg_type_code(m : @JsRuntime.Any) -> Int32 =
-  #| (m) => {
-  #|   const t = m && m.type ? String(m.type) : 'error';
-  #|   if (t === 'warning') return 1;
-  #|   if (t === 'info') return 2;
-  #|   return 0;
-  #| }
+fn js_comp_msg_type_code(m : @JsRuntime.Any) -> Int32 {
+  if @JsRuntime.is_nullish(m) {
+    return 0
+  }
+  let t = m.get("type")
+  if @JsRuntime.is_nullish(t) {
+    return 0
+  }
+  match t.to_string() {
+    "warning" => 1
+    "info" => 2
+    _ => 0
+  }
+}
 
 ///|
-extern "js" fn js_comp_msg_str(m : @JsRuntime.Any) -> String =
-  #| (m) => (m && typeof m.message === 'string') ? m.message : ''
+fn js_comp_msg_str(m : @JsRuntime.Any) -> String {
+  if !@JsRuntime.is_nullish(m) {
+    let msg = m.get("message")
+    if @JsRuntime.js_typeof(msg) == "string" {
+      return @JsRuntime.from_any(msg)
+    }
+  }
+  ""
+}
 
 ///|
-extern "js" fn js_comp_msg_num(m : @JsRuntime.Any, k : String) -> Double =
-  #| (m, k) => (m && typeof m[k] === 'number' && Number.isFinite(m[k])) ? m[k] : 0
+fn js_comp_msg_num(m : @JsRuntime.Any, k : String) -> Double {
+  js_limit_f64(m, k, 0.0)
+}
 
 ///|
-extern "js" fn js_comp_messages(info : @JsRuntime.Any) -> @JsRuntime.Any =
-  #| (info) => (info && info.messages) ? info.messages : []
+fn js_comp_messages(info : @JsRuntime.Any) -> @JsRuntime.Any {
+  if !@JsRuntime.is_nullish(info) {
+    let msgs = info.get("messages")
+    if !@JsRuntime.is_nullish(msgs) {
+      return msgs
+    }
+  }
+  @JsRuntime.new_array()
+}
 
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn shader_compilation_info_begin(
@@ -645,12 +668,19 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
 }
 
 ///|
-extern "js" fn js_arraybuffer_slice_to_bytes(
+fn js_arraybuffer_slice_to_bytes(
   ab : @JsRuntime.Any,
   start : Int32,
   len : Int32,
-) -> Bytes =
-  #| (ab, s, len) => new Uint8Array(ab.slice(s, s + len))
+) -> Bytes {
+  let sliced = ab.call("slice", [
+    @JsRuntime.any(start),
+    @JsRuntime.any(start + len),
+  ])
+  @JsRuntime.bytes_from_array_buffer(sliced) catch {
+    _ => b""
+  }
+}
 
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_poll(self, id) {

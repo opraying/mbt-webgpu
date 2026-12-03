@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// Canonical `"HGP1"` little-endian binary WebGPU frame pass batching codec & executor
 /// (`supported_targets = "native+js"`, zero FFI).
 

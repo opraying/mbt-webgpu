@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: higher-order
 /// Browser WebGPU implementation of `@gpu.GpuExecutor` over `opraying/js/WebGPU` (`supported_targets = "js"`).
 
 ///|
@@ -24,51 +25,85 @@ priv struct WebMapSlot {
 }
 
 ///|
-extern "js" fn js_wait_tick(on_done : () -> Unit) -> Unit =
-  #| (cb) => {
-  #|   if (typeof setTimeout === 'function') setTimeout(cb, 1);
-  #|   else Promise.resolve().then(cb);
-  #| }
+fn js_wait_tick(on_done : () -> Unit) -> Unit {
+  if @JsRuntime.js_typeof(@JsRuntime.global_this().get("setTimeout")) ==
+    "function" {
+    ignore(@JsRuntime.set_timeout(on_done, 1))
+  } else {
+    @JsRuntime.queue_microtask(@JsRuntime.from_fn0(on_done))
+  }
+}
 
 ///|
-extern "js" fn js_promise_all_3(
+fn js_promise_all_3(
   p1 : @JsRuntime.Any,
   p2 : @JsRuntime.Any,
   p3 : @JsRuntime.Any,
   on_ok : (@JsRuntime.Any) -> Unit,
   on_err : (@JsRuntime.Any) -> Unit,
-) -> Unit =
-  #| (p1, p2, p3, ok, err) => {
-  #|   Promise.all([
-  #|     Promise.resolve(p1).catch(() => null),
-  #|     Promise.resolve(p2).catch(() => null),
-  #|     Promise.resolve(p3).catch(() => null),
-  #|   ]).then(ok, err);
-  #| }
+) -> Unit {
+  let wrap = fn(p : @JsRuntime.Any) -> @JsRuntime.Any {
+    @JsRuntime.Promise::resolve(p)
+    .to_any()
+    .call("catch", [
+      @JsRuntime.from_fn1(fn(_ : @JsRuntime.Any) { @JsRuntime.null() }),
+    ])
+  }
+  let arr = @JsRuntime.new_array()
+  ignore(arr.call("push", [wrap(p1), wrap(p2), wrap(p3)]))
+  ignore(
+    @JsRuntime.Promise::all(arr)
+    .to_any()
+    .call("then", [@JsRuntime.from_fn1(on_ok), @JsRuntime.from_fn1(on_err)]),
+  )
+}
 
 ///|
-extern "js" fn js_arr_len(arr : @JsRuntime.Any) -> Int32 =
-  #| (a) => (a && typeof a.length === 'number') ? (a.length | 0) : 0
+fn js_arr_len(arr : @JsRuntime.Any) -> Int32 {
+  if !@JsRuntime.is_nullish(arr) &&
+    @JsRuntime.js_typeof(arr.get("length")) == "number" {
+    @JsRuntime.to_int32(arr.get("length"))
+  } else {
+    0
+  }
+}
 
 ///|
-extern "js" fn js_arr_get(arr : @JsRuntime.Any, idx : Int32) -> @JsRuntime.Any =
-  #| (a, i) => a[i]
+fn js_arr_get(arr : @JsRuntime.Any, idx : Int32) -> @JsRuntime.Any {
+  arr.get_index(idx)
+}
 
 ///|
-extern "js" fn js_limit_f64(
+fn js_limit_f64(
   lim : @JsRuntime.Any,
   key : String,
   fallback : Double,
-) -> Double =
-  #| (lim, k, fb) => (lim && typeof lim[k] === 'number' && Number.isFinite(lim[k])) ? lim[k] : fb
+) -> Double {
+  if !@JsRuntime.is_nullish(lim) {
+    let v = lim.get(key)
+    if @JsRuntime.js_typeof(v) == "number" {
+      let d : Double = @JsRuntime.from_any(v)
+      if !d.is_nan() && !d.is_inf() {
+        return d
+      }
+    }
+  }
+  fallback
+}
 
 ///|
-extern "js" fn js_promise_then(
+fn js_promise_then(
   p : @JsRuntime.Any,
   on_ok : (@JsRuntime.Any) -> Unit,
   on_err : (@JsRuntime.Any) -> Unit,
-) -> Unit =
-  #| (p, ok, err) => { if (p && typeof p.then === 'function') p.then(ok, err); }
+) -> Unit {
+  if !@JsRuntime.is_nullish(p) &&
+    @JsRuntime.js_typeof(p.get("then")) == "function" {
+    ignore(
+      p.call("then", [@JsRuntime.from_fn1(on_ok), @JsRuntime.from_fn1(on_err)]),
+    )
+  }
+}
 
 ///|
 /// WebGPU browser executor wrapping a `GPUDevice` + `GPUQueue`.
@@ -106,38 +141,62 @@ pub struct WebGpuExecutor {
 }
 
 ///|
-extern "js" fn js_limit_u32(
+fn js_limit_u32(
   lim : @JsRuntime.Any,
   key : String,
   fallback : UInt32,
-) -> UInt32 =
-  #| (lim, k, fb) => (lim && typeof lim[k] === 'number') ? (lim[k] >>> 0) : (fb >>> 0)
+) -> UInt32 {
+  if !@JsRuntime.is_nullish(lim) {
+    let v = lim.get(key)
+    if @JsRuntime.js_typeof(v) == "number" {
+      return @JsRuntime.to_u32(v)
+    }
+  }
+  fallback
+}
 
 ///|
-extern "js" fn js_is_nullish(v : @JsRuntime.Any) -> Bool =
-  #| (v) => v == null
+fn js_is_nullish(v : @JsRuntime.Any) -> Bool {
+  @JsRuntime.is_nullish(v)
+}
 
 ///|
-extern "js" fn js_device_features(
-  device : @JsRuntime.Any,
-) -> FixedArray[String] =
-  #| (d) => {
-  #|   const s = d && d.features;
-  #|   if (!s || typeof s[Symbol.iterator] !== 'function') return [];
-  #|   const out = [];
-  #|   for (const item of s) out.push(String(item));
-  #|   return out;
-  #| }
+fn js_iterable_strings(s : @JsRuntime.Any) -> FixedArray[String] {
+  if @JsRuntime.is_nullish(s) {
+    return []
+  }
+  let arr = @JsRuntime.global_this().get("Array").call("from", [s])
+  let n = js_arr_len(arr)
+  if n <= 0 {
+    return []
+  }
+  let out = FixedArray::make(n, "")
+  for i = 0; i < n; i = i + 1 {
+    out[i] = js_arr_get(arr, i).to_string()
+  }
+  out
+}
 
 ///|
-extern "js" fn js_wgsl_language_features() -> FixedArray[String] =
-  #| () => {
-  #|   const s = typeof navigator !== 'undefined' && navigator && navigator.gpu && navigator.gpu.wgslLanguageFeatures;
-  #|   if (!s || typeof s[Symbol.iterator] !== 'function') return [];
-  #|   const out = [];
-  #|   for (const item of s) out.push(String(item));
-  #|   return out;
-  #| }
+fn js_device_features(device : @JsRuntime.Any) -> FixedArray[String] {
+  if @JsRuntime.is_nullish(device) {
+    return []
+  }
+  js_iterable_strings(device.get("features"))
+}
+
+///|
+fn js_wgsl_language_features() -> FixedArray[String] {
+  let nav = @JsRuntime.global_this().get("navigator")
+  if @JsRuntime.is_nullish(nav) {
+    return []
+  }
+  let gpu = nav.get("gpu")
+  if @JsRuntime.is_nullish(gpu) {
+    return []
+  }
+  js_iterable_strings(gpu.get("wgslLanguageFeatures"))
+}
 
 ///|
 fn extract_device_facts(device : @WebGPU.GPUDevice) -> @gpu.DeviceFacts {
@@ -365,34 +424,72 @@ pub fn WebGpuExecutor::request_default_async(
 }
 
 ///|
-extern "js" fn js_request_webgpu_device(
+fn js_request_webgpu_device(
   on_device : (@JsRuntime.Any) -> Unit,
   on_error : (String) -> Unit,
-) -> Unit =
-  #| (onDev, onErr) => {
-  #|   if (typeof navigator === "undefined" || !navigator.gpu) {
-  #|     onErr("navigator.gpu unavailable");
-  #|     return;
-  #|   }
-  #|   const want = [
-  #|     "depth32float-stencil8",
-  #|     "rg11b10ufloat-renderable",
-  #|     "float32-filterable",
-  #|     "indirect-first-instance",
-  #|     "bgra8unorm-storage",
-  #|   ];
-  #|   navigator.gpu.requestAdapter().then((adapter) => {
-  #|     if (!adapter) { onErr("requestAdapter returned null"); return; }
-  #|     const requiredFeatures = want.filter((f) => adapter.features && adapter.features.has(f));
-  #|     const req = requiredFeatures.length > 0
-  #|       ? adapter.requestDevice({ requiredFeatures }).catch(() => adapter.requestDevice())
-  #|       : adapter.requestDevice();
-  #|     return req.then((dev) => {
-  #|       if (!dev) onErr("requestDevice returned null");
-  #|       else onDev(dev);
-  #|     });
-  #|   }).catch((e) => onErr(String(e && e.message ? e.message : e)));
-  #| }
+) -> Unit {
+  let nav = @JsRuntime.global_this().get("navigator")
+  if @JsRuntime.is_nullish(nav) {
+    on_error("navigator.gpu unavailable")
+    return
+  }
+  let gpu = nav.get("gpu")
+  if @JsRuntime.is_nullish(gpu) {
+    on_error("navigator.gpu unavailable")
+    return
+  }
+  let want = [
+    "depth32float-stencil8", "rg11b10ufloat-renderable", "float32-filterable", "indirect-first-instance",
+    "bgra8unorm-storage",
+  ]
+  let adapter_promise = gpu.call("requestAdapter", [])
+  js_promise_then(
+    adapter_promise,
+    fn(adapter) {
+      if @JsRuntime.is_nullish(adapter) {
+        on_error("requestAdapter returned null")
+        return
+      }
+      let features = adapter.get("features")
+      let req_features = @JsRuntime.new_array()
+      let mut req_count = 0
+      if !@JsRuntime.is_nullish(features) &&
+        @JsRuntime.js_typeof(features.get("has")) == "function" {
+        for f in want {
+          if @JsRuntime.to_bool(features.call("has", [@JsRuntime.any(f)])) {
+            js_arr_push(req_features, @JsRuntime.any(f))
+            req_count = req_count + 1
+          }
+        }
+      }
+      let dev_promise = if req_count > 0 {
+        let desc = @JsRuntime.new_object()
+        desc.set("requiredFeatures", req_features)
+        adapter
+        .call("requestDevice", [desc])
+        .call("catch", [
+          @JsRuntime.from_fn1(fn(_ : @JsRuntime.Any) {
+            adapter.call("requestDevice", [])
+          }),
+        ])
+      } else {
+        adapter.call("requestDevice", [])
+      }
+      js_promise_then(
+        dev_promise,
+        fn(dev) {
+          if @JsRuntime.is_nullish(dev) {
+            on_error("requestDevice returned null")
+          } else {
+            on_device(dev)
+          }
+        },
+        fn(e) { on_error(js_gpu_error_message(e)) },
+      )
+    },
+    fn(e) { on_error(js_gpu_error_message(e)) },
+  )
+}
 
 ///|
 pub fn WebGpuExecutor::surface_context_count(self : WebGpuExecutor) -> Int32 {
@@ -905,8 +1002,18 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn present_frame(_self) {
 }
 
 ///|
-extern "js" fn js_preferred_canvas_format() -> String =
-  #| () => (typeof navigator !== 'undefined' && navigator.gpu && typeof navigator.gpu.getPreferredCanvasFormat === 'function') ? String(navigator.gpu.getPreferredCanvasFormat()) : ''
+fn js_preferred_canvas_format() -> String {
+  let nav = @JsRuntime.global_this().get("navigator")
+  if @JsRuntime.is_nullish(nav) {
+    return ""
+  }
+  let gpu = nav.get("gpu")
+  if @JsRuntime.is_nullish(gpu) ||
+    @JsRuntime.js_typeof(gpu.get("getPreferredCanvasFormat")) != "function" {
+    return ""
+  }
+  gpu.call("getPreferredCanvasFormat", []).to_string()
+}
 
 ///|
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn region_set_preserve_drawing_buffer(

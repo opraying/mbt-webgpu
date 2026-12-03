@@ -236,6 +236,8 @@ pub fn BlendState::new(color? : BlendComponent, alpha? : BlendComponent) -> Self
 pub type Buffer
 pub fn Buffer::add_ref(Self) -> Unit
 pub fn Buffer::copy_mapped_range(Self, UInt64, UInt64) -> Bytes?
+pub fn Buffer::copy_mapped_rows(Self, map_offset? : UInt64, map_size~ : UInt64, slice_offset? : UInt64, src_pitch~ : UInt32, dst_row_len~ : UInt32, rows~ : UInt32) -> Bytes?
+pub fn Buffer::copy_mapped_slice(Self, map_offset? : UInt64, map_size~ : UInt64, slice_offset~ : UInt64, slice_len~ : UInt64) -> Bytes?
 pub fn Buffer::destroy(Self) -> Unit
 pub fn Buffer::fill_mapped_range(Self, UInt64, Bytes) -> Bool
 pub fn Buffer::from_raw(UInt64) -> Self?
@@ -245,6 +247,8 @@ pub fn Buffer::get_mapped_range(Self, UInt64, UInt64) -> UInt64
 pub fn Buffer::get_size(Self) -> UInt64
 pub fn Buffer::get_usage(Self) -> BufferUsage
 pub fn Buffer::map_async(Self, MapMode, UInt64, UInt64, (MapAsyncStatus, String) -> Unit) -> Future
+pub fn Buffer::map_read_rows_sync(Self, Device, offset? : UInt64, map_size~ : UInt64, slice_offset? : UInt64, src_pitch~ : UInt32, dst_row_len~ : UInt32, rows~ : UInt32) -> Result[Bytes, String]
+pub fn Buffer::map_read_slice_sync(Self, Device, map_offset? : UInt64, map_size~ : UInt64, slice_offset~ : UInt64, slice_len~ : UInt64) -> Result[Bytes, String]
 pub fn Buffer::map_read_sync(Self, Device, offset? : UInt64, size~ : UInt64) -> Result[Bytes, String]
 pub fn Buffer::read_mapped_range(Self, UInt64, UInt64) -> Bytes?
 pub fn Buffer::release(Self) -> Unit
@@ -1348,6 +1352,7 @@ pub fn Queue::to_raw(Self) -> UInt64
 pub fn Queue::write_buffer(Self, Buffer, UInt64, Bytes) -> Unit
 pub fn Queue::write_buffer_view(Self, Buffer, UInt64, BytesView) -> Unit
 pub fn Queue::write_texture(Self, TexelCopyTextureInfo, Bytes, TexelCopyBufferLayout, Extent3D) -> Unit
+pub fn Queue::write_texture_view(Self, Texture, UInt32, UInt32, UInt32, UInt32, TextureAspect, BytesView, UInt32, UInt32, UInt32, UInt32, UInt32) -> Unit
 
 pub(all) struct QueueDescriptor {
   next_in_chain : Array[Chained]
@@ -1478,6 +1483,7 @@ pub fn RenderPassEncoder::release(Self) -> Unit
 pub fn RenderPassEncoder::set_bind_group(Self, UInt32, BindGroup?, Array[UInt32]) -> Unit
 pub fn RenderPassEncoder::set_bind_group_slice(Self, UInt32, BindGroup?, ArrayView[UInt32]) -> Unit
 pub fn RenderPassEncoder::set_blend_constant(Self, Color) -> Unit
+pub fn RenderPassEncoder::set_blend_constant_fast(Self, Double, Double, Double, Double) -> Unit
 pub fn RenderPassEncoder::set_immediates(Self, UInt32, Bytes) -> Unit
 pub fn RenderPassEncoder::set_index_buffer(Self, Buffer, IndexFormat, UInt64, UInt64) -> Unit
 pub fn RenderPassEncoder::set_label(Self, String) -> Unit

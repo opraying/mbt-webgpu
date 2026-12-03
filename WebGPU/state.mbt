@@ -1,4 +1,6 @@
 ///|
+/// - **Overlay**: raii-async
+/// Core guest WebGPU resource state tables and validation tracking.
 struct BufferRecord {
   size : UInt64
   /// After the MAP_* translation; what the native buffer was created with.

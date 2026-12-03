@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: higher-order
 /// One guest call: `Gpu.dispatch(op, args, bytes?)`. `args` is the JSON the
 /// guest sent (empty means `null`), `bytes` the bulk payload (WGSL, buffer
 /// contents, a `passCommands` or `writeBuffers` stream). A failure answers

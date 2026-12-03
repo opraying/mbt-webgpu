@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: sum-view
 /// What one guest call answers: JSON for every op and every failure, or raw
 /// bytes (`readBuffer`, `mapReadPoll`, `readRegionRgba`, `readTextureRgba`),
 /// which the bridge hands over as an ArrayBuffer.

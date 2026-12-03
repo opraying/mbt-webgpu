@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// Reusable little-endian binary writer backed by `FixedArray[Byte]` for
 /// zero-allocation uniform, vertex, and storage buffer uploads.
 pub struct ByteWriter {

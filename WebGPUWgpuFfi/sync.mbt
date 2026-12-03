@@ -1,7 +1,8 @@
 ///|
+/// - **Overlay**: c-procedural
 /// Blocking helpers for a host that drives wgpu on its main thread. They pump
-/// `Instance::process_events` / `Device::poll` (both drain the callback queue)
-/// until the generated async call's callback has fired.
+/// `Instance::process_events` / `Device::poll_fast` (both drain the callback
+/// queue) until the generated async call's callback has fired.
 
 ///|
 let pump_limit : Int32 = 100000
@@ -74,7 +75,7 @@ pub fn Buffer::map_read_sync(
   })
   let mut i = 0
   while cell.val is None && i < pump_limit {
-    let _ = device.poll(true)
+    let _ = device.poll_fast(true)
     i = i + 1
   }
   match cell.val {
@@ -90,6 +91,81 @@ pub fn Buffer::map_read_sync(
       Err("map_async status=\{status.to_uint()}: \{message}")
     None => Err("map_async: callback did not fire")
   }
+}
+
+///|
+/// Maps `map_size` bytes at `offset` for reading, blocks in `poll_fast(true)`
+/// until the map completes, performs a single-pass strided row copy directly
+/// into tightly packed `Bytes`, and unmaps.
+pub fn Buffer::map_read_rows_sync(
+  self : Buffer,
+  device : Device,
+  offset~ : UInt64 = 0UL,
+  map_size~ : UInt64,
+  slice_offset~ : UInt64 = 0UL,
+  src_pitch~ : UInt32,
+  dst_row_len~ : UInt32,
+  rows~ : UInt32,
+) -> Result[Bytes, String] {
+  let cell : Ref[(MapAsyncStatus, String)?] = { val: None, }
+  let _ = self.map_async(MapMode::read(), offset, map_size, fn(
+    status,
+    message,
+  ) {
+    cell.val = Some((status, message))
+  })
+  let mut i = 0
+  while cell.val is None && i < pump_limit {
+    let _ = device.poll_fast(true)
+    i = i + 1
+  }
+  match cell.val {
+    Some((MapAsyncStatus::Success, _)) => {
+      let data = self.copy_mapped_rows(
+        map_offset=offset,
+        map_size~,
+        slice_offset~,
+        src_pitch~,
+        dst_row_len~,
+        rows~,
+      )
+      self.unmap()
+      match data {
+        Some(bytes) => Ok(bytes)
+        None => Err("mapped range unavailable")
+      }
+    }
+    Some((status, message)) =>
+      Err("map_async status=\{status.to_uint()}: \{message}")
+    None => Err("map_async: callback did not fire")
+  }
+}
+
+///|
+/// Maps `map_size` bytes at `map_offset` for reading, blocks until complete,
+/// copies only `[slice_offset .. slice_offset + slice_len)` directly without
+/// allocating an intermediate aligned buffer, and unmaps.
+pub fn Buffer::map_read_slice_sync(
+  self : Buffer,
+  device : Device,
+  map_offset~ : UInt64 = 0UL,
+  map_size~ : UInt64,
+  slice_offset~ : UInt64,
+  slice_len~ : UInt64,
+) -> Result[Bytes, String] {
+  if slice_len > 0x7FFF_FFFFUL {
+    return Err("slice_len exceeds Int32 range")
+  }
+  let len = slice_len.to_uint()
+  self.map_read_rows_sync(
+    device,
+    offset=map_offset,
+    map_size~,
+    slice_offset~,
+    src_pitch=len,
+    dst_row_len=len,
+    rows=1U,
+  )
 }
 
 ///|

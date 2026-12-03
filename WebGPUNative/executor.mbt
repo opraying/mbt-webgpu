@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: raii-async
 /// A guest view. A view of a surface region names the region, not a texture:
 /// the surface hands out a new texture every frame, so the native view is
 /// made when the frame first uses it.
@@ -54,6 +55,9 @@ priv struct RegionSlot {
   mut present_mode : @gpu.PresentMode
   /// The offscreen texture; `None` for a direct surface region.
   mut texture : @webgpu.Texture?
+  /// Cached view & bind group for `present_staged` blits of `texture`.
+  mut blit_view : @webgpu.TextureView?
+  mut blit_group : (@webgpu.BindGroup, UInt32, Bool)?
   mut surface : RegionSurface?
   /// The node's host takes pixels (`GpuSurfaceSource::Readback`).
   mut readback : Bool
@@ -507,7 +511,7 @@ fn WgpuExecutor::read_rows_at(
     staging.release()
   })
   let encoder = created(
-    self.device.create_command_encoder(),
+    self.device.create_command_encoder_unlabeled(),
     "create_command_encoder",
   )
   encoder.copy_texture_to_buffer(
@@ -527,22 +531,20 @@ fn WgpuExecutor::read_rows_at(
     @webgpu.Extent3D::new(width~, height~),
   )
   self.submit_encoder(encoder)
-  let mapped = match staging.map_read_sync(self.device, size~) {
+  match
+    staging.map_read_rows_sync(
+      self.device,
+      map_size=size,
+      src_pitch=padded,
+      dst_row_len=row,
+      rows=height,
+    ) {
     Ok(bytes) => {
       recyclable = true
       bytes
     }
     Err(message) => gpu_fail("texture readback: \{message}")
   }
-  if padded == row {
-    return mapped
-  }
-  unpad_texture_rows(
-    mapped,
-    row.reinterpret_as_int(),
-    padded.reinterpret_as_int(),
-    height.reinterpret_as_int(),
-  )
 }
 
 ///|
@@ -556,26 +558,6 @@ fn WgpuExecutor::read_rows(
   bpp : UInt32,
 ) -> Bytes raise @gpu.GpuError {
   self.read_rows_at(texture, 0U, 0U, y, width, height, bpp)
-}
-
-///|
-fn unpad_texture_rows(
-  mapped : Bytes,
-  row_len : Int32,
-  pitch : Int32,
-  rows : Int32,
-) -> Bytes {
-  if rows <= 0 || row_len <= 0 {
-    return b""
-  }
-  if pitch == row_len && mapped.length() == row_len * rows {
-    return mapped
-  }
-  let dst = FixedArray::make(row_len * rows, b'\x00')
-  for r in 0..<rows {
-    dst.blit_from_bytes(r * row_len, mapped, r * pitch, row_len)
-  }
-  dst.unsafe_reinterpret_as_bytes()
 }
 
 ///|

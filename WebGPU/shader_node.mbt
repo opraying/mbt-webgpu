@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: higher-order
 /// Off-commit `SubmitGPU` WGSL shader surface model (`supported_targets = "native+js"`).
 /// Decouples per-frame shader uniform uploads and GPU draw submission from UI
 /// view-tree commits (modeled on `nsgo/gpu/gpu.go` & `nsh-core/src/shader.rs`).

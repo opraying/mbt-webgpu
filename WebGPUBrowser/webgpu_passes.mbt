@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: higher-order
 /// Command encoder replay, copies, render/compute passes, and queue submission
 /// for `WebGpuExecutor` (`supported_targets = "js"`).
 

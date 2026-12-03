@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: sum-view
 /// One `Gpu.dispatch(op, json, bytes?)` call, decoded. Bulk data (`bytes`)
 /// stays with the dispatcher; only `createShader` reads its code from it.
 #derive(Eq, Debug)

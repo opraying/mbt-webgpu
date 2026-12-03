@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: raii-async
 /// One guest's WebGPU: the backend-free [@gpu.GpuState], the executor that
 /// owns the device, and the platform surface host regions present to.
 pub struct WgpuRuntime {

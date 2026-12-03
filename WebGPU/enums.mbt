@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: sum-view
 /// WebGPU string enums. Constructor names are the webgpu.h enumerator suffixes
 /// (`WGPUTextureFormat_RGBA8Unorm` -> `RGBA8Unorm`); a suffix that starts with
 /// a digit gets a `D` prefix (`WGPUTextureViewDimension_2DArray` -> `D2Array`).

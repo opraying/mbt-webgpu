@@ -1,3 +1,6 @@
+///|
+/// - **Overlay**: raii-async
+/// Buffer, texture, view, and sampler lifecycle state helpers.
 // ---- textures --------------------------------------------------------------
 
 ///|

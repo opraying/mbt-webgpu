@@ -102,6 +102,48 @@ extern "C" fn hw_fast_surface_get_current_texture(
 extern "C" fn hw_fast_device_poll(device : Device, wait : Int32) -> Int32 = "mbt_wgpu_fast_device_poll"
 
 ///|
+#borrow(data)
+extern "C" fn hw_fast_queue_write_texture_slice(
+  queue : Queue,
+  texture : Texture,
+  mip_level : UInt32,
+  origin_x : UInt32,
+  origin_y : UInt32,
+  origin_z : UInt32,
+  aspect : UInt32,
+  data : Bytes,
+  data_offset : Int32,
+  byte_len : Int32,
+  bytes_per_row : UInt32,
+  rows_per_image : UInt32,
+  width : UInt32,
+  height : UInt32,
+  depth_or_array_layers : UInt32,
+) -> Unit = "mbt_wgpu_fast_queue_write_texture_slice"
+
+///|
+#borrow(out_ok)
+extern "C" fn hw_fast_buffer_copy_mapped_rows(
+  buffer : Buffer,
+  map_offset : UInt64,
+  map_size : UInt64,
+  slice_offset : UInt64,
+  src_pitch : UInt32,
+  dst_row_len : UInt32,
+  rows : UInt32,
+  out_ok : FixedArray[Int32],
+) -> Bytes = "mbt_wgpu_fast_buffer_copy_mapped_rows"
+
+///|
+extern "C" fn hw_fast_rpass_set_blend_constant(
+  pass : RenderPassEncoder,
+  r : Double,
+  g : Double,
+  b : Double,
+  a : Double,
+) -> Unit = "mbt_wgpu_fast_rpass_set_blend_constant"
+
+///|
 /// Zero-copy `wgpuQueueWriteBuffer` directly from any `BytesView` slice
 /// (including non-zero offsets) without allocating or copying backing bytes.
 pub fn Queue::write_buffer_view(
@@ -273,4 +315,103 @@ pub fn Device::poll_fast(self : Device, wait : Bool) -> Bool {
   let ready = hw_fast_device_poll(self, if wait { 1 } else { 0 }) != 0
   drain_callbacks() |> ignore
   ready
+}
+
+///|
+/// Zero-copy `wgpuQueueWriteTexture` directly from any `BytesView` slice
+/// (including non-zero offsets and tight non-256-aligned `bytes_per_row`)
+/// without intermediate row-padding copies or wire serialization.
+pub fn Queue::write_texture_view(
+  self : Queue,
+  texture : Texture,
+  mip_level : UInt32,
+  origin_x : UInt32,
+  origin_y : UInt32,
+  origin_z : UInt32,
+  aspect : TextureAspect,
+  data : BytesView,
+  bytes_per_row : UInt32,
+  rows_per_image : UInt32,
+  width : UInt32,
+  height : UInt32,
+  depth_or_array_layers : UInt32,
+) -> Unit {
+  hw_fast_queue_write_texture_slice(
+    self,
+    texture,
+    mip_level,
+    origin_x,
+    origin_y,
+    origin_z,
+    aspect.to_uint(),
+    data.data(),
+    data.start_offset(),
+    data.length(),
+    bytes_per_row,
+    rows_per_image,
+    width,
+    height,
+    depth_or_array_layers,
+  )
+}
+
+///|
+/// Single-pass strided readback from a mapped buffer range into a tightly
+/// packed `Bytes` allocated with `moonbit_make_bytes_raw` (no zero-fill or
+/// intermediate padded buffer).
+pub fn Buffer::copy_mapped_rows(
+  self : Buffer,
+  map_offset~ : UInt64 = 0UL,
+  map_size~ : UInt64,
+  slice_offset~ : UInt64 = 0UL,
+  src_pitch~ : UInt32,
+  dst_row_len~ : UInt32,
+  rows~ : UInt32,
+) -> Bytes? {
+  let ok = FixedArray::make(1, 0)
+  let bytes = hw_fast_buffer_copy_mapped_rows(
+    self, map_offset, map_size, slice_offset, src_pitch, dst_row_len, rows, ok,
+  )
+  if ok[0] != 0 {
+    Some(bytes)
+  } else {
+    None
+  }
+}
+
+///|
+/// Single-pass sub-slice readback from a mapped buffer range without copying
+/// aligned padding bytes.
+pub fn Buffer::copy_mapped_slice(
+  self : Buffer,
+  map_offset~ : UInt64 = 0UL,
+  map_size~ : UInt64,
+  slice_offset~ : UInt64,
+  slice_len~ : UInt64,
+) -> Bytes? {
+  if slice_len > 0x7FFF_FFFFUL {
+    return None
+  }
+  let len = slice_len.to_uint()
+  self.copy_mapped_rows(
+    map_offset~,
+    map_size~,
+    slice_offset~,
+    src_pitch=len,
+    dst_row_len=len,
+    rows=1U,
+  )
+}
+
+///|
+/// Zero-allocation `wgpuRenderPassEncoderSetBlendConstant` passing channels in
+/// registers without wire serialization.
+pub fn RenderPassEncoder::set_blend_constant_fast(
+  self : RenderPassEncoder,
+  r : Double,
+  g : Double,
+  b : Double,
+  a : Double,
+) -> Unit {
+  hw_fast_rpass_set_blend_constant(self, r, g, b, a)
 }

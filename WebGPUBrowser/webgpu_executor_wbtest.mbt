@@ -505,8 +505,9 @@ extern "js" fn js_check_offscreen_reconfigure_assertions(
   #| }
 
 ///|
-extern "js" fn js_destroyed_texture_count(log : @JsRuntime.Any) -> Int32 =
-  #| (log) => log.destroyedTextures.length
+fn js_destroyed_texture_count(log : @JsRuntime.Any) -> Int32 {
+  js_arr_len(log.get("destroyedTextures"))
+}
 
 ///|
 test "WebGpuExecutor offscreen region reconfigure destroys old texture and configure failure guards context" {

@@ -4,12 +4,6 @@
 /// hosted inside a Watch-only SwiftUI WindowGroup scene with a compact HUD.
 
 ///|
-extern "C" fn register_watchos_scene_ready_cb(cb : FuncRef[() -> Unit]) -> Unit = "mbt_register_watchos_scene_ready_cb"
-
-///|
-extern "C" fn start_watchos_swiftui_app() -> Unit = "mbt_start_watchos_swiftui_app"
-
-///|
 fn uptime() -> Double {
   @Foundation.NSProcessInfo::process_info().system_uptime()
 }
@@ -73,6 +67,7 @@ priv struct WatchLiveState {
   mut vc : @UIKit.UIViewController?
   mut timer : @Foundation.NSTimer?
   mut retry_timer : @Foundation.NSTimer?
+  mut scene_observer : @Foundation.NSObject?
   mut renderer : @showcase.ShowcaseRenderer?
   mut hud_label : @UIKit.UILabel?
   subs : Array[@Objc2Runtime.Subscription]
@@ -85,6 +80,7 @@ let watch_state : WatchLiveState = {
   vc: None,
   timer: None,
   retry_timer: None,
+  scene_observer: None,
   renderer: None,
   hud_label: None,
   subs: [],
@@ -97,6 +93,7 @@ fn keep_watch_objects_alive() -> Unit {
   ignore(watch_state.vc)
   ignore(watch_state.timer)
   ignore(watch_state.retry_timer)
+  ignore(watch_state.scene_observer)
 }
 
 ///|
@@ -288,6 +285,19 @@ fn main {
     )
     return
   }
-  register_watchos_scene_ready_cb(fn() { on_watchos_scene_ready() })
-  start_watchos_swiftui_app()
+  let observer = @Foundation.NSNotificationCenter::default_center().add_observer_for_name(
+    Some(@Foundation.NSString::from_view("MbtWatchSceneReady"[:])),
+    object=None,
+    queue=Some(@Foundation.NSOperationQueue::main_queue()),
+    using_block=fn(_note) { on_watchos_scene_ready() },
+  )
+  watch_state.scene_observer = Some(observer)
+  match @Objc2Runtime.Class::lookup_str("MbtWatchSwiftBridge") {
+    Some(cls) =>
+      @Objc2Runtime.msg_send_void_class(
+        cls,
+        @Objc2Runtime.Sel::from_string("startApp"),
+      )
+    None => println("watchos-window: SKIP (requires watchOS Simulator runtime)")
+  }
 }

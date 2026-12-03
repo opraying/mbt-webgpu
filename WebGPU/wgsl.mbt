@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// The entry names a WGSL source declares, per stage.
 #derive(Eq, Debug)
 pub(all) struct ShaderEntryPoints {

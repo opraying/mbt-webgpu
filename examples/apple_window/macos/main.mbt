@@ -226,7 +226,7 @@ fn on_tick(demo : MacDemo) -> Unit {
 
 ///|
 fn make_controller(demo : MacDemo) -> @Foundation.NSObject {
-  let decl = @Objc2Runtime.ClassDecl::new("MbtWebGpuMacController")
+  let decl = @Objc2Runtime.ClassDecl::anonymous()
     .action("tick:", fn(_me, _sender) { on_tick(demo) })
     .action("selectScene0:", fn(_me, _sender) {
       demo.renderer.set_scene(0)

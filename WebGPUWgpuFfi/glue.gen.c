@@ -205,8 +205,12 @@ static moonbit_bytes_t hw_w_bytes(hw_w *w) {
     free(w->buf);
     hw_fail("wire buffer exceeds INT32_MAX");
   }
-  moonbit_bytes_t b = moonbit_make_bytes((int32_t)w->len, 0);
-  if (w->len) memcpy(b, w->buf, w->len);
+  if (w->len == 0) {
+    free(w->buf);
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t b = moonbit_make_bytes_raw((int32_t)w->len);
+  memcpy(b, w->buf, w->len);
   free(w->buf);
   return b;
 }
@@ -254,8 +258,11 @@ moonbit_bytes_t holt_wgpu_buffer_copy_mapped_range(WGPUBuffer buffer, uint64_t o
   }
   const void *p = wgpuBufferGetConstMappedRange(buffer, (size_t)offset, (size_t)size);
   *ok = p != NULL;
-  moonbit_bytes_t b = moonbit_make_bytes(p ? (int32_t)size : 0, 0);
-  if (p && size) memcpy(b, p, (size_t)size);
+  if (!p || size == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t b = moonbit_make_bytes_raw((int32_t)size);
+  memcpy(b, p, (size_t)size);
   return b;
 }
 
@@ -280,8 +287,12 @@ moonbit_bytes_t holt_wgpu_take_event(void) {
     free(e);
     hw_fail("event payload exceeds INT32_MAX");
   }
-  moonbit_bytes_t b = moonbit_make_bytes((int32_t)e->len, 0);
-  if (e->len) memcpy(b, e->data, e->len);
+  if (e->len == 0) {
+    free(e);
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t b = moonbit_make_bytes_raw((int32_t)e->len);
+  memcpy(b, e->data, e->len);
   free(e);
   return b;
 }

@@ -10,7 +10,3 @@ import {
 pkgtype(kind: "executable")
 
 supported_targets = "native"
-
-options(
-  "native-stub": [ "watch_stub.c" ],
-)

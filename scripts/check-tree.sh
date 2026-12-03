@@ -51,6 +51,7 @@ for pkg_file in pkg_files:
     pkg_dir = os.path.dirname(pkg_file)
     aliases, pkg_text = parse_moon_pkg_non_test_imports(pkg_file)
     is_pure_dual = 'supported_targets = "native+js"' in pkg_text
+    is_browser_pkg = os.path.basename(pkg_dir) == "WebGPUBrowser"
     for mbt in sorted(glob.glob(os.path.join(pkg_dir, "*.mbt"))):
         base = os.path.basename(mbt)
         if base.endswith("_test.mbt") or base.endswith("_wbtest.mbt"):
@@ -61,8 +62,8 @@ for pkg_file in pkg_files:
             errors.append(f"{mbt}: consumer-specific internal name forbidden in opraying/webgpu")
         for raw_line in src.splitlines():
             line = raw_line.split("//", 1)[0]
-            if is_pure_dual and re.search(r'\bextern\s+"', line):
-                errors.append(f"{mbt}: raw extern declaration forbidden in pure native+js package")
+            if (is_pure_dual or is_browser_pkg) and re.search(r'\bextern\s+"', line):
+                errors.append(f"{mbt}: raw extern declaration forbidden in pure native+js / WebGPUBrowser package")
             for m in re.finditer(r'(?<![A-Za-z0-9_])@([A-Za-z_][A-Za-z0-9_]*)\.', line):
                 alias = m.group(1)
                 if alias not in aliases and alias not in ("builtin", "json", "debug", "string"):

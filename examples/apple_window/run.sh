@@ -834,20 +834,21 @@ PY
   done
 
   # Compile minimal SwiftUI WindowGroup bootstrapper so WatchKit/Carousel activates a UIWindowScene.
-  local boot_swift="${out_dir}/watch_boot.swift"
-  local boot_obj="${out_dir}/lib/watch_boot.o"
+  local boot_swift="${out_dir}/watch_boot_v2.swift"
+  local boot_obj="${out_dir}/lib/watch_boot_v2.o"
   cat > "${boot_swift}" <<'SWIFT'
+import Foundation
 import SwiftUI
-
-@_silgen_name("mbt_watchos_scene_ready")
-func mbt_watchos_scene_ready()
 
 struct MbtWatchRootView: View {
   var body: some View {
     Color.black
       .ignoresSafeArea()
       .onAppear {
-        mbt_watchos_scene_ready()
+        NotificationCenter.default.post(
+          name: Notification.Name("MbtWatchSceneReady"),
+          object: nil
+        )
       }
   }
 }
@@ -860,9 +861,11 @@ struct MbtWatchHostApp: App {
   }
 }
 
-@_cdecl("mbt_start_watchos_swiftui_app")
-public func mbt_start_watchos_swiftui_app() {
-  MbtWatchHostApp.main()
+@objc(MbtWatchSwiftBridge)
+public final class MbtWatchSwiftBridge: NSObject {
+  @objc public static func startApp() {
+    MbtWatchHostApp.main()
+  }
 }
 SWIFT
   if [[ ! -f "${boot_obj}" || "${boot_swift}" -nt "${boot_obj}" ]]; then

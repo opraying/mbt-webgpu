@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: sum-view
 /// Native handle a WebGPU surface is created from, for a
 /// `ViewKind::GpuSurface`
 #derive(Eq, Debug)

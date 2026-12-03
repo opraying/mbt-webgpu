@@ -1,4 +1,5 @@
 ///|
+/// - **Overlay**: builder-values
 /// Typed WebGPU descriptors, decoded from the JSON `webgpu/src/webgpu.ts`
 /// sends. Field names follow webgpu.h (`WGPU*Descriptor`) in snake case;
 /// defaults are the ones webgpu.rs applied.
