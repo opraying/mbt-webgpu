@@ -74,6 +74,9 @@ priv struct MapSlot {
   /// 0 pending, 1 mapped, 2 failed.
   mut state : Int32
   mut bytes : Bytes?
+  /// Callback tokens `[from, until)` of the pending `map_async`; unregistered
+  /// by `map_read_cancel` so a cancelled read leaves no closure behind.
+  mut cb_tokens : (UInt64, UInt64)
 }
 
 ///|
@@ -112,6 +115,10 @@ struct WgpuExecutor {
   view_regions : Map[UInt32, UInt32]
   /// Native views of surface textures, made this frame.
   frame_views : Map[UInt32, @webgpu.TextureView]
+  /// Guest view handles acquired via `acquire_surface_texture_view` this
+  /// frame; purged from `views` / `view_regions` / `view_formats` in
+  /// `present_frame`.
+  frame_view_handles : Array[UInt32]
   samplers : Map[UInt32, @webgpu.Sampler]
   shaders : Map[UInt32, @webgpu.ShaderModule]
   bind_group_layouts : Map[UInt32, @webgpu.BindGroupLayout]
@@ -136,7 +143,8 @@ struct WgpuExecutor {
   mut frame : UInt64
   /// Filled by the device's uncaptured-error callback.
   uncaptured : Array[@gpu.GpuErrorReport]
-  uncaptured_error_token : UInt64
+  /// Device-lost / uncaptured-error callback tokens of `device`.
+  device_tokens : @webgpu.DeviceCallbackTokens
   submitted : Ref[UInt64]
   completed : Ref[UInt64]
   pending_work_done : Ref[Bool]
@@ -233,8 +241,10 @@ pub fn WgpuExecutor::new(
       uncaptured.push({ kind, message, })
     }
   }
-  let (device, uncaptured_error_token) = match
-    adapter.request_device_sync(
+  // `request_device_sync_tokens` unregisters every callback of a failed or
+  // timed-out request, and returns exactly this device's tokens on success.
+  let (device, device_tokens) = match
+    adapter.request_device_sync_tokens(
       instance,
       descriptor=@webgpu.DeviceDescriptor::new(
         label="webgpu guest",
@@ -243,33 +253,26 @@ pub fn WgpuExecutor::new(
         uncaptured_error_callback_info=Some(on_error),
       ),
     ) {
-    Ok(device) => (device, @webgpu.cb_last_uncaptured_error_token())
-    Err(_) => {
-      @webgpu.cb_unregister_uncaptured_error(
-        @webgpu.cb_last_uncaptured_error_token(),
-      )
+    Ok(pair) => pair
+    Err(_) =>
       match
-        adapter.request_device_sync(
+        adapter.request_device_sync_tokens(
           instance,
           descriptor=@webgpu.DeviceDescriptor::new(
             label="webgpu guest",
             uncaptured_error_callback_info=Some(on_error),
           ),
         ) {
-        Ok(device) => (device, @webgpu.cb_last_uncaptured_error_token())
+        Ok(pair) => pair
         Err(message) => {
-          @webgpu.cb_unregister_uncaptured_error(
-            @webgpu.cb_last_uncaptured_error_token(),
-          )
           adapter.release()
           instance.release()
           gpu_fail("wgpu: no device: \{message}")
         }
       }
-    }
   }
   guard device.get_queue() is Some(queue) else {
-    @webgpu.cb_unregister_uncaptured_error(uncaptured_error_token)
+    device_tokens.unregister()
     device.release()
     adapter.release()
     instance.release()
@@ -323,6 +326,7 @@ pub fn WgpuExecutor::new(
     view_formats: {},
     view_regions: {},
     frame_views: {},
+    frame_view_handles: [],
     samplers: {},
     shaders: {},
     bind_group_layouts: {},
@@ -343,7 +347,7 @@ pub fn WgpuExecutor::new(
     recordings: {},
     frame: 0,
     uncaptured,
-    uncaptured_error_token,
+    device_tokens,
     submitted: { val: 0, },
     completed: { val: 0, },
     pending_work_done: { val: false, },
@@ -355,9 +359,13 @@ pub fn WgpuExecutor::new(
 /// Pop one error scope, pumping the instance until its callback fires.
 fn WgpuExecutor::pop_scope(self : WgpuExecutor) -> @gpu.GpuErrorReport? {
   let cell : Ref[(@webgpu.ErrorType, String)?] = { val: None, }
+  let mark = @webgpu.cb_token_mark()
   let _ = self.device.pop_error_scope(fn(_, kind, message) {
     cell.val = Some((kind, message))
   })
+  let until = @webgpu.cb_token_mark()
+  // A timed-out pop must not leave its closure in the callback registry.
+  defer (if cell.val is None { @webgpu.cb_unregister_tokens(mark, until) })
   for i = 0; cell.val is None && i < pump_limit; i = i + 1 {
     self.instance.process_events()
   }

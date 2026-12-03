@@ -336,15 +336,19 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn render_command(
         }
       SetBindGroup(index~, group~, dynamic_offsets~) =>
         match self.bind_groups.get(group) {
-          Some(g) => {
-            let offs = js_new_arr()
-            for o in dynamic_offsets {
-              js_arr_push(offs, js_u32(o))
+          Some(g) =>
+            // Fast path: no per-draw JS offsets array when there are none.
+            if dynamic_offsets.is_empty() {
+              pass.set_bind_group(index.reinterpret_as_int(), g)
+            } else {
+              let offs = js_new_arr()
+              for o in dynamic_offsets {
+                js_arr_push(offs, js_u32(o))
+              }
+              let _ = pass
+                .as_any()
+                .call_method("setBindGroup", [js_u32(index), g.as_any(), offs])
             }
-            let _ = pass
-              .as_any()
-              .call_method("setBindGroup", [js_u32(index), g.as_any(), offs])
-          }
           None => raise @gpu.GpuError::GpuError("unknown bind group \{group}")
         }
       SetVertexBuffer(slot~, buffer~, offset~, size~) => {
@@ -516,15 +520,19 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn compute_command(
         }
       SetBindGroup(index~, group~, dynamic_offsets~) =>
         match self.bind_groups.get(group) {
-          Some(g) => {
-            let offs = js_new_arr()
-            for o in dynamic_offsets {
-              js_arr_push(offs, js_u32(o))
+          Some(g) =>
+            // Fast path: no per-draw JS offsets array when there are none.
+            if dynamic_offsets.is_empty() {
+              pass.set_bind_group(index.reinterpret_as_int(), g)
+            } else {
+              let offs = js_new_arr()
+              for o in dynamic_offsets {
+                js_arr_push(offs, js_u32(o))
+              }
+              let _ = pass
+                .as_any()
+                .call_method("setBindGroup", [js_u32(index), g.as_any(), offs])
             }
-            let _ = pass
-              .as_any()
-              .call_method("setBindGroup", [js_u32(index), g.as_any(), offs])
-          }
           None => raise @gpu.GpuError::GpuError("unknown bind group \{group}")
         }
       DispatchWorkgroups(x~, y~, z~) =>
@@ -652,24 +660,55 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn queue_submit(
       None => ()
     }
   }
+  // A failed submit is reported (never swallowed); its serial still counts
+  // as submitted so `completed_serial` cannot wedge waiters on it.
   self.queue.submit(cbs) catch {
-    _ => ()
+    e =>
+      self.uncaptured.push({
+        kind: @gpu.GpuErrorKind::Validation,
+        message: "queue.submit (serial \{serial}): \{e}",
+      })
   }
-  try {
-    let done_promise = self.queue
-      .as_any()
-      .call_method("onSubmittedWorkDone", [])
-    js_promise_then(
-      done_promise,
-      fn(_) { if serial > self.completed { self.completed = serial } },
-      fn(_) { () },
-    )
-  } catch {
-    _ => ()
+  if serial > self.submitted {
+    self.submitted = serial
   }
 }
 
 ///|
+/// Arms one `onSubmittedWorkDone` lazily (at most one in flight), like
+/// `WgpuExecutor::completed_serial`, instead of one promise per submit.
 pub impl @gpu.GpuExecutor for WebGpuExecutor with fn completed_serial(self) {
+  if self.completed >= self.submitted {
+    return self.completed
+  }
+  if !self.work_done_pending {
+    let target = self.submitted
+    let on_done = fn(_) {
+      if target > self.completed {
+        self.completed = target
+      }
+      self.work_done_pending = false
+    }
+    let armed = try {
+      let done_promise = self.queue
+        .as_any()
+        .call_method("onSubmittedWorkDone", [])
+      if @JsRuntime.is_nullish(done_promise) ||
+        @JsRuntime.js_typeof(done_promise.get("then")) != "function" {
+        false
+      } else {
+        js_promise_then(done_promise, on_done, on_done)
+        true
+      }
+    } catch {
+      _ => false
+    }
+    if armed {
+      self.work_done_pending = true
+    } else {
+      // No work-done signal available: treat submitted work as complete.
+      self.completed = target
+    }
+  }
   self.completed
 }

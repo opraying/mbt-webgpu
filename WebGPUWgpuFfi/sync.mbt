@@ -14,6 +14,7 @@ pub fn Instance::request_adapter_sync(
   options? : RequestAdapterOptions,
 ) -> Result[Adapter, String] {
   let cell : Ref[Result[Adapter, String]?] = { val: None, }
+  let mark = cb_token_mark()
   let _ = self.request_adapter(options?, fn(status, adapter, message) {
     cell.val = Some(
       match (status, adapter) {
@@ -22,6 +23,8 @@ pub fn Instance::request_adapter_sync(
       },
     )
   })
+  let until = cb_token_mark()
+  defer (if cell.val is None { cb_unregister_tokens(mark, until) })
   let mut i = 0
   while cell.val is None && i < pump_limit {
     self.process_events()
@@ -35,12 +38,31 @@ pub fn Instance::request_adapter_sync(
 
 ///|
 /// `Adapter::request_device`, waiting for the callback by pumping `instance`.
+/// On failure or timeout every callback the call registered (request,
+/// device-lost, uncaptured-error) is unregistered.
 pub fn Adapter::request_device_sync(
   self : Adapter,
   instance : Instance,
   descriptor? : DeviceDescriptor,
 ) -> Result[Device, String] {
+  match self.request_device_sync_tokens(instance, descriptor?) {
+    Ok((device, _)) => Ok(device)
+    Err(message) => Err(message)
+  }
+}
+
+///|
+/// `Adapter::request_device_sync` that also returns the device-lost /
+/// uncaptured-error callback tokens the descriptor registered, so the caller
+/// can `DeviceCallbackTokens::unregister` them after releasing the device.
+/// On failure or timeout all of the call's callbacks are already unregistered.
+pub fn Adapter::request_device_sync_tokens(
+  self : Adapter,
+  instance : Instance,
+  descriptor? : DeviceDescriptor,
+) -> Result[(Device, DeviceCallbackTokens), String] {
   let cell : Ref[Result[Device, String]?] = { val: None, }
+  let mark = cb_token_mark()
   let _ = self.request_device(descriptor?, fn(status, device, message) {
     cell.val = Some(
       match (status, device) {
@@ -49,14 +71,23 @@ pub fn Adapter::request_device_sync(
       },
     )
   })
+  let until = cb_token_mark()
   let mut i = 0
   while cell.val is None && i < pump_limit {
     instance.process_events()
     i = i + 1
   }
   match cell.val {
-    Some(r) => r
-    None => Err("request_device: callback did not fire")
+    Some(Ok(device)) =>
+      Ok((device, DeviceCallbackTokens::from_range(mark, until)))
+    Some(Err(message)) => {
+      cb_unregister_tokens(mark, until)
+      Err(message)
+    }
+    None => {
+      cb_unregister_tokens(mark, until)
+      Err("request_device: callback did not fire")
+    }
   }
 }
 
@@ -70,9 +101,12 @@ pub fn Buffer::map_read_sync(
   size~ : UInt64,
 ) -> Result[Bytes, String] {
   let cell : Ref[(MapAsyncStatus, String)?] = { val: None, }
+  let mark = cb_token_mark()
   let _ = self.map_async(MapMode::read(), offset, size, fn(status, message) {
     cell.val = Some((status, message))
   })
+  let until = cb_token_mark()
+  defer (if cell.val is None { cb_unregister_tokens(mark, until) })
   let mut i = 0
   while cell.val is None && i < pump_limit {
     let _ = device.poll_fast(true)
@@ -108,12 +142,15 @@ pub fn Buffer::map_read_rows_sync(
   rows~ : UInt32,
 ) -> Result[Bytes, String] {
   let cell : Ref[(MapAsyncStatus, String)?] = { val: None, }
+  let mark = cb_token_mark()
   let _ = self.map_async(MapMode::read(), offset, map_size, fn(
     status,
     message,
   ) {
     cell.val = Some((status, message))
   })
+  let until = cb_token_mark()
+  defer (if cell.val is None { cb_unregister_tokens(mark, until) })
   let mut i = 0
   while cell.val is None && i < pump_limit {
     let _ = device.poll_fast(true)

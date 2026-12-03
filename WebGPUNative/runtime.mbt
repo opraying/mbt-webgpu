@@ -175,6 +175,7 @@ fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
     native.release()
   }
   self.frame_views.clear()
+  self.frame_view_handles.clear()
   for id in self.maps.keys().collect() {
     @gpu.GpuExecutor::map_read_cancel(self, id)
   }
@@ -248,7 +249,7 @@ fn WgpuExecutor::release_all(self : WgpuExecutor) -> Unit {
   self.queue.release()
   self.device.release()
   let _ = @webgpu.drain_callbacks()
-  @webgpu.cb_unregister_uncaptured_error(self.uncaptured_error_token)
+  self.device_tokens.unregister()
   self.adapter.release()
   self.instance.release()
 }

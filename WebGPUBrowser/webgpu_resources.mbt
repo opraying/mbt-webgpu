@@ -587,6 +587,7 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
   offset,
   size,
 ) {
+  @gpu.GpuExecutor::map_read_cancel(self, id)
   if size == 0UL {
     self.maps.set(id, { staging: None, status: @gpu.MapReadStatus::Ready(b""), })
     return
@@ -602,6 +603,9 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
   ) catch {
     e => raise js_err(e)
   }
+  // Until the slot owns `staging`, any raise below must destroy it.
+  let mut armed = false
+  defer (if !armed { staging.destroy() catch { _ => () } })
   let enc = self.device.create_command_encoder() catch { e => raise js_err(e) }
   enc.copy_buffer_to_buffer_double(
     src,
@@ -616,11 +620,6 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
   self.queue.submit_one(cb) catch {
     e => raise js_err(e)
   }
-  let slot : WebMapSlot = {
-    staging: Some(staging),
-    status: @gpu.MapReadStatus::Pending,
-  }
-  self.maps.set(id, slot)
   let promise = staging
     .as_any()
     .call_method("mapAsync", [
@@ -630,6 +629,12 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
     ]) catch {
       e => raise js_err(e)
     }
+  let slot : WebMapSlot = {
+    staging: Some(staging),
+    status: @gpu.MapReadStatus::Pending,
+  }
+  self.maps.set(id, slot)
+  armed = true
   let req_len = size.to_int()
   js_promise_then(
     promise,
@@ -644,6 +649,13 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
         js_arraybuffer_slice_to_bytes(ab, lead, req_len)
       } catch {
         _ => {
+          staging.unmap() catch {
+            _ => ()
+          }
+          staging.destroy() catch {
+            _ => ()
+          }
+          slot.staging = None
           slot.status = @gpu.MapReadStatus::Failed
           return
         }
@@ -668,18 +680,26 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn map_read_begin(
 }
 
 ///|
+/// Copy `ab[start, start + len)` into `Bytes` with a single copy: a
+/// zero-copy `Uint8Array(ab, start, len)` view handed to
+/// `bytes_from_uint8_array` (which copies once), instead of
+/// `ArrayBuffer.slice` + `bytes_from_array_buffer` (two full copies).
 fn js_arraybuffer_slice_to_bytes(
   ab : @JsRuntime.Any,
   start : Int32,
   len : Int32,
-) -> Bytes {
-  let sliced = ab.call("slice", [
-    @JsRuntime.any(start),
-    @JsRuntime.any(start + len),
-  ])
-  @JsRuntime.bytes_from_array_buffer(sliced) catch {
-    _ => b""
+) -> Bytes raise @JsRuntime.JsError {
+  if len <= 0 {
+    return b""
   }
+  let view = @JsRuntime.try_sync(fn() {
+    @JsRuntime.js_new(@JsRuntime.global_this().get("Uint8Array"), [
+      ab,
+      @JsRuntime.any(start),
+      @JsRuntime.any(len),
+    ])
+  })
+  @JsRuntime.bytes_from_uint8_array(view)
 }
 
 ///|
@@ -957,6 +977,7 @@ fn WebGpuExecutor::read_tex_rgba8_async_slot(
   height : UInt32,
   alpha_opaque : Bool,
 ) -> Unit raise @gpu.GpuError {
+  @gpu.GpuExecutor::map_read_cancel(self, id)
   if width == 0U || height == 0U {
     self.maps.set(id, { staging: None, status: @gpu.MapReadStatus::Ready(b""), })
     return
@@ -970,6 +991,9 @@ fn WebGpuExecutor::read_tex_rgba8_async_slot(
   ) catch {
     e => raise js_err(e)
   }
+  // Until the slot owns `staging`, any raise below must destroy it.
+  let mut armed = false
+  defer (if !armed { staging.destroy() catch { _ => () } })
   let enc = self.device.create_command_encoder() catch { e => raise js_err(e) }
   let src = js_new_obj()
   js_set(src, "texture", tex.as_any())
@@ -996,11 +1020,6 @@ fn WebGpuExecutor::read_tex_rgba8_async_slot(
   self.queue.submit_one(cb) catch {
     e => raise js_err(e)
   }
-  let slot : WebMapSlot = {
-    staging: Some(staging),
-    status: @gpu.MapReadStatus::Pending,
-  }
-  self.maps.set(id, slot)
   let promise = staging
     .as_any()
     .call_method("mapAsync", [
@@ -1010,6 +1029,12 @@ fn WebGpuExecutor::read_tex_rgba8_async_slot(
     ]) catch {
       e => raise js_err(e)
     }
+  let slot : WebMapSlot = {
+    staging: Some(staging),
+    status: @gpu.MapReadStatus::Pending,
+  }
+  self.maps.set(id, slot)
+  armed = true
   let byte_len = total_size.to_int()
   js_promise_then(
     promise,
@@ -1024,6 +1049,13 @@ fn WebGpuExecutor::read_tex_rgba8_async_slot(
         js_arraybuffer_slice_to_bytes(ab, 0, byte_len)
       } catch {
         _ => {
+          staging.unmap() catch {
+            _ => ()
+          }
+          staging.destroy() catch {
+            _ => ()
+          }
+          slot.staging = None
           slot.status = @gpu.MapReadStatus::Failed
           return
         }

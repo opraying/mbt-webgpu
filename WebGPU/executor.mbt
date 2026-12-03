@@ -415,6 +415,16 @@ pub(open) trait GpuExecutor {
   fn surface_capabilities(Self, node_id : Int32) -> SurfaceCapabilities = _
   /// Configure the presentation synchronization mode for a surface region.
   fn region_set_present_mode(Self, region : UInt32, mode : PresentMode) -> Unit = _
+  /// Acquire the current frame's swapchain view of `region` into `view`
+  /// (`GpuCanvasContext::get_current_texture_view`). Executors that track
+  /// per-frame views purge them in `present_frame`; the default forwards to
+  /// `create_region_view`.
+  fn acquire_surface_texture_view(
+    Self,
+    view : UInt32,
+    region : UInt32,
+    desc : TextureViewDescriptor?,
+  ) -> Unit raise GpuError = _
 }
 
 ///|
@@ -475,4 +485,9 @@ impl GpuExecutor with fn surface_capabilities(_self, _node_id) {
 ///|
 impl GpuExecutor with fn region_set_present_mode(_self, _region, _mode) {
   ()
+}
+
+///|
+impl GpuExecutor with fn acquire_surface_texture_view(self, view, region, desc) {
+  self.create_region_view(view, region, desc)
 }

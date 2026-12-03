@@ -158,6 +158,8 @@ fn cb_register_uncaptured_error(
 
 ///|
 /// Return the token of the most recently registered uncaptured-error callback.
+/// Prefer `Adapter::request_device_sync_tokens` (or bracketing with
+/// `cb_token_mark`), which cannot observe another device's registration.
 pub fn cb_last_uncaptured_error_token() -> UInt64 {
   cb_last_uncaptured_token.val
 }
@@ -168,6 +170,148 @@ pub fn cb_last_uncaptured_error_token() -> UInt64 {
 pub fn cb_unregister_uncaptured_error(token : UInt64) -> Unit {
   if token != 0UL {
     cb_uncaptured_error.remove(token)
+  }
+}
+
+// Threading: every `cb_*` registry is registered, looked up and removed on
+// the MoonBit thread only (registration before the wgpu call, removal in
+// `drain_callbacks` / `cb_unregister_*`). Native trampolines never touch
+// these maps; they only push events onto the `hw_q_lock`-guarded C queue, so
+// no extra lock is needed here.
+
+///|
+/// Remove a pending `Buffer::map_async` callback (e.g. on cancel or timeout).
+pub fn cb_unregister_buffer_map(token : UInt64) -> Unit {
+  cb_buffer_map.remove(token)
+}
+
+///|
+/// Remove a pending `ShaderModule::get_compilation_info` callback.
+pub fn cb_unregister_compilation_info(token : UInt64) -> Unit {
+  cb_compilation_info.remove(token)
+}
+
+///|
+/// Remove a pending `Device::create_compute_pipeline_async` callback.
+pub fn cb_unregister_create_compute_pipeline_async(token : UInt64) -> Unit {
+  cb_create_compute_pipeline_async.remove(token)
+}
+
+///|
+/// Remove a pending `Device::create_render_pipeline_async` callback.
+pub fn cb_unregister_create_render_pipeline_async(token : UInt64) -> Unit {
+  cb_create_render_pipeline_async.remove(token)
+}
+
+///|
+/// Remove a device-lost callback registered by a `DeviceDescriptor`.
+pub fn cb_unregister_device_lost(token : UInt64) -> Unit {
+  cb_device_lost.remove(token)
+}
+
+///|
+/// Remove a pending `Device::pop_error_scope` callback.
+pub fn cb_unregister_pop_error_scope(token : UInt64) -> Unit {
+  cb_pop_error_scope.remove(token)
+}
+
+///|
+/// Remove a pending `Queue::on_submitted_work_done` callback.
+pub fn cb_unregister_queue_work_done(token : UInt64) -> Unit {
+  cb_queue_work_done.remove(token)
+}
+
+///|
+/// Remove a pending `Instance::request_adapter` callback.
+pub fn cb_unregister_request_adapter(token : UInt64) -> Unit {
+  cb_request_adapter.remove(token)
+}
+
+///|
+/// Remove a pending `Adapter::request_device` callback.
+pub fn cb_unregister_request_device(token : UInt64) -> Unit {
+  cb_request_device.remove(token)
+}
+
+///|
+/// The token the next callback registration will receive. Bracket an async
+/// call with `cb_token_mark()` before and after it to learn exactly which
+/// tokens that call registered (deterministic, unlike
+/// `cb_last_uncaptured_error_token`).
+pub fn cb_token_mark() -> UInt64 {
+  cb_next_token.val
+}
+
+///|
+/// Remove every callback registered with a token in `[from, until)` from all
+/// registries (cleanup for timed-out, cancelled or failed async calls).
+pub fn cb_unregister_tokens(from : UInt64, until : UInt64) -> Unit {
+  for t = from; t < until; t = t + 1UL {
+    cb_buffer_map.remove(t)
+    cb_compilation_info.remove(t)
+    cb_create_compute_pipeline_async.remove(t)
+    cb_create_render_pipeline_async.remove(t)
+    cb_device_lost.remove(t)
+    cb_pop_error_scope.remove(t)
+    cb_queue_work_done.remove(t)
+    cb_request_adapter.remove(t)
+    cb_request_device.remove(t)
+    cb_uncaptured_error.remove(t)
+  }
+}
+
+///|
+/// Number of callbacks still registered across all registries (diagnostics
+/// and leak tests).
+pub fn cb_pending_count() -> Int32 {
+  cb_buffer_map.length() +
+  cb_compilation_info.length() +
+  cb_create_compute_pipeline_async.length() +
+  cb_create_render_pipeline_async.length() +
+  cb_device_lost.length() +
+  cb_pop_error_scope.length() +
+  cb_queue_work_done.length() +
+  cb_request_adapter.length() +
+  cb_request_device.length() +
+  cb_uncaptured_error.length()
+}
+
+///|
+/// Callback tokens a `DeviceDescriptor` registered for one device (`0` when
+/// the descriptor had no such callback).
+#derive(Eq, Debug)
+pub(all) struct DeviceCallbackTokens {
+  device_lost : UInt64
+  uncaptured_error : UInt64
+}
+
+///|
+/// Collect the device-lost / uncaptured-error tokens registered in `[from, until)`.
+fn DeviceCallbackTokens::from_range(
+  from : UInt64,
+  until : UInt64,
+) -> DeviceCallbackTokens {
+  let mut device_lost = 0UL
+  let mut uncaptured_error = 0UL
+  for t = from; t < until; t = t + 1UL {
+    if cb_device_lost.contains(t) {
+      device_lost = t
+    }
+    if cb_uncaptured_error.contains(t) {
+      uncaptured_error = t
+    }
+  }
+  { device_lost, uncaptured_error }
+}
+
+///|
+/// Unregister both device callbacks (call after releasing the device).
+pub fn DeviceCallbackTokens::unregister(self : DeviceCallbackTokens) -> Unit {
+  if self.device_lost != 0UL {
+    cb_device_lost.remove(self.device_lost)
+  }
+  if self.uncaptured_error != 0UL {
+    cb_uncaptured_error.remove(self.uncaptured_error)
   }
 }
 

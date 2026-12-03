@@ -7,7 +7,7 @@
 ///|
 /// Returns the `opraying/webgpu` module version string.
 pub fn version() -> String {
-  "0.6.1"
+  "0.6.2"
 }
 
 ///|
@@ -1479,9 +1479,16 @@ pub fn GpuCommandEncoder::begin_render_pass(
   occlusion_query_set? : GpuQuerySet,
   label? : String,
 ) -> GpuRenderPass raise GpuError {
+  // Fast path: the common 1-attachment pass builds its array directly
+  // instead of going through the generic `ArrayView::to_owned` copy.
+  let color_attachments : Array[ColorAttachment?] = match color_attachments {
+    [one] => [one]
+    [] => []
+    many => many.to_owned()
+  }
   self.device.executor.begin_render_pass(self.handle, {
     label,
-    color_attachments: color_attachments.to_owned(),
+    color_attachments,
     depth_stencil_attachment,
     timestamp_writes,
     occlusion_query_set: occlusion_query_set.map(fn(q) { q.handle }),
@@ -2178,13 +2185,17 @@ pub fn GpuCanvasContext::configure(
 ///|
 /// Acquire a `GpuTextureView` for the current frame's drawable texture
 /// (equivalent to W3C `ctx.getCurrentTexture().createView(desc)`).
+///
+/// The view is valid for the current frame only: executors drop it at the
+/// next `GpuContext::present_frame()`, so calling `.release()` on it is
+/// optional (and idempotent after present).
 pub fn GpuCanvasContext::get_current_texture_view(
   self : GpuCanvasContext,
   desc? : TextureViewDescriptor,
 ) -> GpuTextureView raise GpuError {
   ensure(self.configured, "GpuCanvasContext is unconfigured")
   let handle = self.device.alloc_handle()
-  self.device.executor.create_region_view(handle, self.region, desc)
+  self.device.executor.acquire_surface_texture_view(handle, self.region, desc)
   { device: self.device, handle, }
 }
 

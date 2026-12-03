@@ -981,6 +981,13 @@ pub fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
     native.release()
   }
   self.frame_views.clear()
+  // Swapchain views from `get_current_texture_view` live for one frame only.
+  if !self.frame_view_handles.is_empty() {
+    for view in self.frame_view_handles {
+      @gpu.GpuExecutor::release_view(self, view)
+    }
+    self.frame_view_handles.clear()
+  }
   let _ = self.device.poll_fast(false)
   self.frame = self.frame + 1
 }

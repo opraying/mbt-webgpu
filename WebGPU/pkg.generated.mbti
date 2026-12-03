@@ -1799,6 +1799,7 @@ pub(open) trait GpuExecutor {
   fn region_set_preserve_drawing_buffer(Self, UInt32, Bool) -> Unit = _
   fn surface_capabilities(Self, Int32) -> SurfaceCapabilities = _
   fn region_set_present_mode(Self, UInt32, PresentMode) -> Unit = _
+  fn acquire_surface_texture_view(Self, UInt32, UInt32, TextureViewDescriptor?) -> Unit raise GpuError = _
 }
 
 pub(open) trait GpuSurfaceHost {

@@ -7,7 +7,8 @@ priv struct Wire {
 
 ///|
 fn Wire::new() -> Wire {
-  { buf: [], }
+  // Pre-sized: most descriptors fit, so packing never regrows the buffer.
+  { buf: Array(capacity=128) }
 }
 
 ///|
@@ -46,11 +47,35 @@ fn Wire::put_len(self : Wire, n : Int32) -> Unit {
 
 ///|
 fn Wire::put_str(self : Wire, s : String) -> Unit {
-  let b = @utf8.encode(s)
-  self.put_len(b.length())
-  for x in b {
-    self.buf.push(x)
+  // Encode UTF-8 straight into `buf` (no intermediate `Bytes`), then patch
+  // the u32 length prefix. Lone surrogates become U+FFFD.
+  let at = self.buf.length()
+  self.buf.reserve_capacity(at + 4 + s.length())
+  self.put_u32(0U)
+  for c in s {
+    let cp = c.to_int()
+    if cp < 0x80 {
+      self.buf.push(cp.to_byte())
+    } else if cp < 0x800 {
+      self.buf.push((0xC0 | (cp >> 6)).to_byte())
+      self.buf.push((0x80 | (cp & 0x3F)).to_byte())
+    } else if cp < 0x10000 {
+      let cp = if cp >= 0xD800 && cp <= 0xDFFF { 0xFFFD } else { cp }
+      self.buf.push((0xE0 | (cp >> 12)).to_byte())
+      self.buf.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      self.buf.push((0x80 | (cp & 0x3F)).to_byte())
+    } else {
+      self.buf.push((0xF0 | (cp >> 18)).to_byte())
+      self.buf.push((0x80 | ((cp >> 12) & 0x3F)).to_byte())
+      self.buf.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      self.buf.push((0x80 | (cp & 0x3F)).to_byte())
+    }
   }
+  let n = (self.buf.length() - at - 4).reinterpret_as_uint()
+  self.buf[at] = (n & 0xFFU).to_byte()
+  self.buf[at + 1] = ((n >> 8) & 0xFFU).to_byte()
+  self.buf[at + 2] = ((n >> 16) & 0xFFU).to_byte()
+  self.buf[at + 3] = ((n >> 24) & 0xFFU).to_byte()
 }
 
 ///|

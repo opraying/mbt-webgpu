@@ -10,6 +10,30 @@ pub let array_layer_count_undefined : UInt32
 
 pub fn cb_last_uncaptured_error_token() -> UInt64
 
+pub fn cb_pending_count() -> Int32
+
+pub fn cb_token_mark() -> UInt64
+
+pub fn cb_unregister_buffer_map(UInt64) -> Unit
+
+pub fn cb_unregister_compilation_info(UInt64) -> Unit
+
+pub fn cb_unregister_create_compute_pipeline_async(UInt64) -> Unit
+
+pub fn cb_unregister_create_render_pipeline_async(UInt64) -> Unit
+
+pub fn cb_unregister_device_lost(UInt64) -> Unit
+
+pub fn cb_unregister_pop_error_scope(UInt64) -> Unit
+
+pub fn cb_unregister_queue_work_done(UInt64) -> Unit
+
+pub fn cb_unregister_request_adapter(UInt64) -> Unit
+
+pub fn cb_unregister_request_device(UInt64) -> Unit
+
+pub fn cb_unregister_tokens(UInt64, UInt64) -> Unit
+
 pub fn cb_unregister_uncaptured_error(UInt64) -> Unit
 
 pub let copy_stride_undefined : UInt32
@@ -62,6 +86,7 @@ pub fn Adapter::has_feature(Self, FeatureName) -> Bool
 pub fn Adapter::release(Self) -> Unit
 pub fn Adapter::request_device(Self, descriptor? : DeviceDescriptor, (RequestDeviceStatus, Device?, String) -> Unit) -> Future
 pub fn Adapter::request_device_sync(Self, Instance, descriptor? : DeviceDescriptor) -> Result[Device, String]
+pub fn Adapter::request_device_sync_tokens(Self, Instance, descriptor? : DeviceDescriptor) -> Result[(Device, DeviceCallbackTokens), String]
 pub fn Adapter::to_raw(Self) -> UInt64
 
 pub(all) struct AdapterInfo {
@@ -640,6 +665,13 @@ pub fn Device::push_error_scope(Self, ErrorFilter) -> Unit
 pub fn Device::release(Self) -> Unit
 pub fn Device::set_label(Self, String) -> Unit
 pub fn Device::to_raw(Self) -> UInt64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DeviceCallbackTokens {
+  device_lost : UInt64
+  uncaptured_error : UInt64
+}
+pub fn DeviceCallbackTokens::unregister(Self) -> Unit
 
 pub(all) struct DeviceDescriptor {
   next_in_chain : Array[Chained]

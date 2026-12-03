@@ -138,6 +138,13 @@ pub struct WebGpuExecutor {
   pending_scope_errors : Array[@gpu.GpuErrorReport]
   mut completed : UInt64
   mut uncaptured_sub : @JsRuntime.Subscription?
+  /// Swapchain views acquired via `acquire_surface_texture_view` this frame;
+  /// purged from `views` / `view_formats` in `present_frame`.
+  priv frame_view_handles : Array[UInt32]
+  /// Highest serial submitted to `queue_submit`.
+  priv mut submitted : UInt64
+  /// An `onSubmittedWorkDone` callback is armed and not yet resolved.
+  priv mut work_done_pending : Bool
 }
 
 ///|
@@ -360,6 +367,9 @@ pub fn WebGpuExecutor::new(device : @WebGPU.GPUDevice) -> WebGpuExecutor {
     pending_scope_errors: [],
     completed: 0UL,
     uncaptured_sub: None,
+    frame_view_handles: [],
+    submitted: 0UL,
+    work_done_pending: false,
   }
   let sub = device.on_uncaptured_error(fn(err_opt) {
     match err_opt {
@@ -579,6 +589,7 @@ pub fn WebGpuExecutor::dispose(self : WebGpuExecutor) -> Unit {
   self.query_sets.clear()
   self.views.clear()
   self.view_formats.clear()
+  self.frame_view_handles.clear()
   self.samplers.clear()
   self.shaders.clear()
   self.compilation_infos.clear()
@@ -997,8 +1008,33 @@ pub impl @gpu.GpuExecutor for WebGpuExecutor with fn read_region_pixel(
 }
 
 ///|
-pub impl @gpu.GpuExecutor for WebGpuExecutor with fn present_frame(_self) {
-  ()
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn acquire_surface_texture_view(
+  self,
+  view,
+  region,
+  desc,
+) {
+  @gpu.GpuExecutor::create_region_view(self, view, region, desc)
+  self.frame_view_handles.push(view)
+}
+
+///|
+/// The browser presents canvases at the end of the task; this drops the
+/// frame's swapchain views so per-frame handles never accumulate.
+pub impl @gpu.GpuExecutor for WebGpuExecutor with fn present_frame(self) {
+  self.purge_frame_views()
+}
+
+///|
+fn WebGpuExecutor::purge_frame_views(self : WebGpuExecutor) -> Unit {
+  if self.frame_view_handles.is_empty() {
+    return
+  }
+  for view in self.frame_view_handles {
+    self.views.remove(view)
+    self.view_formats.remove(view)
+  }
+  self.frame_view_handles.clear()
 }
 
 ///|

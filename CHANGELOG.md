@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.2
+
+- **Per-frame swapchain view purge (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:
+  - `GpuCanvasContext::get_current_texture_view` now goes through the new default-implemented `GpuExecutor::acquire_surface_texture_view` (additive). `WgpuExecutor` and `WebGpuExecutor` track those handles in `frame_view_handles` and drop them from `views` / `view_formats` (and `view_regions` on native) in `present_frame()`, so per-frame views no longer leak 60–120 map entries/sec; an explicit `.release()` stays an idempotent no-op. Guest (HGP1) region views are unaffected.
+- **Native callback registry hygiene (`WebGPUWgpuFfi`, `WebGPUNative`)**:
+  - Added `cb_unregister_{buffer_map,compilation_info,create_compute_pipeline_async,create_render_pipeline_async,device_lost,pop_error_scope,queue_work_done,request_adapter,request_device}`, `cb_token_mark`, `cb_unregister_tokens`, `cb_pending_count`, `DeviceCallbackTokens`, and `Adapter::request_device_sync_tokens` (deterministic replacement for the global `cb_last_uncaptured_error_token`).
+  - `request_adapter_sync` / `request_device_sync` / `map_read_sync` / `map_read_rows_sync`, `WgpuExecutor` error-scope pops and compilation-info queries unregister their callbacks on timeout or failure; `map_read_cancel` unregisters the pending `map_async` closure; executor teardown unregisters both device callbacks. Registries are only touched on the MoonBit thread (trampolines only push onto the `hw_q_lock`-guarded C queue).
+- **Browser leaks & fast paths (`WebGPUBrowser`)**:
+  - `map_read_begin` / texture readbacks destroy the staging `GPUBuffer` on every early raise, unmap + destroy it when `getMappedRange` fails, and cancel a previous read on the same id.
+  - Readbacks copy once (`Uint8Array(ab, start, len)` view + `bytes_from_uint8_array`) instead of `ArrayBuffer.slice` + copy.
+  - `SetBindGroup` without dynamic offsets skips the per-draw JS array; `queue_submit` reports `submit` failures as uncaptured errors and `completed_serial` arms a single lazy `onSubmittedWorkDone`.
+- **Allocation trims (`WebGPU`, `WebGPUWgpuFfi`)**: 1-attachment `begin_render_pass` skips the generic `to_owned` copy; `Wire` is pre-sized (128 bytes) and `put_str` encodes UTF-8 in place.
+- Dependencies: `opraying/js@0.2.2`; examples/tests on `opraying/objc2@0.2.2`, `opraying/linux@0.1.9`, `opraying/win32@0.1.9`.
+
 ## 0.6.0
 
 - **Surface Capabilities & Presentation Modes (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:

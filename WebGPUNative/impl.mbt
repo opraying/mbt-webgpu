@@ -115,6 +115,19 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn create_region_view(
 }
 
 ///|
+/// `GpuCanvasContext::get_current_texture_view`: a per-frame view, dropped
+/// automatically by `present_frame` (a later explicit `release` is a no-op).
+pub impl @gpu.GpuExecutor for WgpuExecutor with fn acquire_surface_texture_view(
+  self,
+  view,
+  region,
+  desc,
+) {
+  @gpu.GpuExecutor::create_region_view(self, view, region, desc)
+  self.frame_view_handles.push(view)
+}
+
+///|
 /// The texture whose pixels `readRegion*` copies: the offscreen region, the
 /// acquired drawable this frame, the last presented snapshot, or the
 /// occluded stand-in.
@@ -176,6 +189,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_region_rgba8_begin(
     len: bytes.length().to_uint64(),
     state: 1,
     bytes: Some(bytes),
+    cb_tokens: (0UL, 0UL),
   }
 }
 
@@ -221,9 +235,12 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn shader_compilation_info(
 ) {
   guard self.shaders.get(handle) is Some(module_) else { return [] }
   let cell : Ref[@webgpu.CompilationInfo?] = { val: None, }
+  let mark = @webgpu.cb_token_mark()
   let _ = module_.get_compilation_info(fn(_, info) {
     cell.val = Some(info.unwrap_or({ messages: [], }))
   })
+  let until = @webgpu.cb_token_mark()
+  defer (if cell.val is None { @webgpu.cb_unregister_tokens(mark, until) })
   for i = 0; cell.val is None && i < pump_limit; i = i + 1 {
     self.instance.process_events()
   }
@@ -554,6 +571,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
       len: 0UL,
       state: 1,
       bytes: Some(b""),
+      cb_tokens: (0UL, 0UL),
     }
     return
   }
@@ -582,15 +600,18 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_begin(
     len: size,
     state: 0,
     bytes: None,
+    cb_tokens: (0UL, 0UL),
   }
   self.maps[id] = slot
   registered = true
+  let mark = @webgpu.cb_token_mark()
   let _ = staging.map_async(@webgpu.MapMode::read(), 0, aligned_size, fn(
     status,
     _,
   ) {
     slot.state = if status is Success { 1 } else { 2 }
   })
+  slot.cb_tokens = (mark, @webgpu.cb_token_mark())
   let _ = self.device.poll_fast(false)
 }
 
@@ -639,6 +660,13 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_poll(self, id) {
 pub impl @gpu.GpuExecutor for WgpuExecutor with fn map_read_cancel(self, id) {
   guard self.maps.get(id) is Some(slot) else { return }
   self.maps.remove(id)
+  let (from, until) = slot.cb_tokens
+  if from < until {
+    // Drop the pending `map_async` closure: its callback may never fire
+    // once the staging buffer is destroyed.
+    @webgpu.cb_unregister_tokens(from, until)
+    slot.cb_tokens = (0UL, 0UL)
+  }
   if slot.staging is Some((staging, _)) {
     slot.staging = None
     staging.destroy()
@@ -800,6 +828,7 @@ pub impl @gpu.GpuExecutor for WgpuExecutor with fn read_texture_rgba8_begin(
     len: bytes.length().to_uint64(),
     state: 1,
     bytes: Some(bytes),
+    cb_tokens: (0UL, 0UL),
   }
 }
 
