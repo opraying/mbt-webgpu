@@ -29,6 +29,8 @@ fn main {
   buf.write(b"\x2a\x00\x00\x00\x00\x00\x00\x00") catch {
     @WebGPU.GpuError(msg) => abort(msg)
   }
+  let bytes = buf.read() catch { @WebGPU.GpuError(msg) => abort(msg) }
+  println(bytes[0].to_int())
 }
 ```
 
