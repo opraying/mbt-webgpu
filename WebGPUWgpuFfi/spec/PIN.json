@@ -12,7 +12,7 @@
       },
       {
         "file": "holt-extras.patch",
-        "sha256": "e8656cd4fd7dfec1c8199eda09a523b31de18368fd08950cf02b687a08f216e7"
+        "sha256": "6d5dc5864d48e23e97fb6e6d98bf003ec9467b3abdd496227eaf30126ea91584"
       }
     ],
     "version": "0x1e000101",

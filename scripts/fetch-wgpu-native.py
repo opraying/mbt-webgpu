@@ -93,6 +93,7 @@ def prepare_source(pin: dict, src_dir: Path) -> None:
     run(["git", "fetch", "--depth", "1", "origin", base_commit], cwd=src_dir)
     run(["git", "reset", "--hard", base_commit], cwd=src_dir)
     run(["git", "clean", "-fd"], cwd=src_dir)
+    run(["git", "submodule", "update", "--init", "--depth", "1"], cwd=src_dir)
 
     for entry in fork.get("patches", []):
         pfile = patch_dir / entry["file"]
