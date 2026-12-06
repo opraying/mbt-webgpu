@@ -80,3 +80,187 @@ test "0.6.2 Wire::put_str encodes UTF-8 in place with a u32 length prefix" {
     assert_eq(r.get_str(), s)
   }
 }
+
+///|
+fn wbtest_gpu() -> (Instance, Device, Queue) {
+  let instance = create_instance().unwrap()
+  let adapter = match instance.request_adapter_sync() {
+    Ok(a) => a
+    Err(e) => abort(e)
+  }
+  let device = match adapter.request_device_sync(instance) {
+    Ok(d) => d
+    Err(e) => abort(e)
+  }
+  adapter.release()
+  (instance, device, device.get_queue().unwrap())
+}
+
+///|
+fn wbtest_pop_error_scope(
+  instance : Instance,
+  device : Device,
+) -> (PopErrorScopeStatus, ErrorType, String) {
+  let cell : Ref[(PopErrorScopeStatus, ErrorType, String)?] = { val: None, }
+  let _ = device.pop_error_scope(fn(status, kind, message) {
+    cell.val = Some((status, kind, message))
+  })
+  for i = 0; cell.val is None && i < 10000; i = i + 1 {
+    instance.process_events()
+  }
+  cell.val.unwrap()
+}
+
+///|
+test "fast_ffi bounds guards reject OOB count, negative offsets, and empty out arrays" {
+  let (instance, device, queue) = wbtest_gpu()
+  device.push_error_scope(ErrorFilter::Validation)
+
+  // 1. hw_fast_queue_write_buffer_slice: sentinel stays intact across all OOB calls
+  let buf = device
+    .create_buffer(
+      BufferDescriptor::new(
+        usage=BufferUsage::copy_dst() | BufferUsage::copy_src(),
+        size=16UL,
+      ),
+    )
+    .unwrap()
+  let readback = device
+    .create_buffer(
+      BufferDescriptor::new(
+        usage=BufferUsage::map_read() | BufferUsage::copy_dst(),
+        size=16UL,
+      ),
+    )
+    .unwrap()
+  let sentinel : Bytes = b"\x11\x22\x33\x44"
+  let poison : Bytes = b"\xAA\xBB\xCC\xDD"
+  hw_fast_queue_write_buffer_slice(queue, buf, 0UL, sentinel, 0, 4)
+  // Out-of-bounds / negative offset & length calls must early-return without writing or OOB read
+  hw_fast_queue_write_buffer_slice(queue, buf, 0UL, poison, -1, 4)
+  hw_fast_queue_write_buffer_slice(queue, buf, 0UL, poison, 0, 0)
+  hw_fast_queue_write_buffer_slice(queue, buf, 0UL, poison, 0, -4)
+  hw_fast_queue_write_buffer_slice(queue, buf, 0UL, poison, 5, 1)
+  hw_fast_queue_write_buffer_slice(queue, buf, 0UL, poison, 2, 4)
+  hw_fast_queue_write_buffer_slice(queue, buf, 0UL, poison, 1, 0x7FFF_FFFF)
+
+  // 2. hw_fast_queue_submit_n: OOB count, negative count, empty array, zero handle, and valid submit
+  let empty_cmds : FixedArray[UInt64] = []
+  hw_fast_queue_submit_n(queue, 0, empty_cmds)
+  hw_fast_queue_submit_n(queue, -1, empty_cmds)
+  hw_fast_queue_submit_n(queue, 3, empty_cmds)
+  let enc1 = device.create_command_encoder_unlabeled().unwrap()
+  enc1.copy_buffer_to_buffer(buf, 0UL, readback, 0UL, 16UL)
+  let cmd1 = enc1.finish_unlabeled().unwrap()
+  enc1.release()
+  let enc2 = device.create_command_encoder_unlabeled().unwrap()
+  let cmd2 = enc2.finish_unlabeled().unwrap()
+  enc2.release()
+  // count > cmds.length() must safely early-return without OOB read
+  hw_fast_queue_submit_n(queue, 4, [cmd1.to_raw()])
+  // Null handle element must safely early-return without panicking wgpu-core
+  hw_fast_queue_submit_n(queue, 1, [0UL])
+  // Valid multi-command submission
+  hw_fast_queue_submit_n(queue, 2, [cmd1.to_raw(), cmd2.to_raw()])
+  cmd1.release()
+  cmd2.release()
+
+  // Map readback buffer and verify sentinel survived + empty out_ok does not OOB-write
+  let map_cell : Ref[(MapAsyncStatus, String)?] = { val: None, }
+  let _ = readback.map_async(MapMode::read(), 0UL, 16UL, fn(status, msg) {
+    map_cell.val = Some((status, msg))
+  })
+  for i = 0; map_cell.val is None && i < 10000; i = i + 1 {
+    let _ = device.poll_fast(true)
+  }
+  assert_true(map_cell.val is Some((MapAsyncStatus::Success, _)))
+  let empty_ok : FixedArray[Int32] = []
+  let copied_empty_ok = hw_fast_buffer_copy_mapped_rows(
+    readback, 0UL, 16UL, 0UL, 4U, 4U, 1U, empty_ok,
+  )
+  assert_eq(copied_empty_ok, sentinel)
+  let copied = readback.copy_mapped_slice(
+    map_offset=0UL,
+    map_size=16UL,
+    slice_offset=0UL,
+    slice_len=4UL,
+  )
+  assert_eq(copied, Some(sentinel))
+  readback.unmap()
+
+  // 3. hw_fast_rpass_set_bind_group_n & hw_fast_cpass_set_bind_group_n: count > offsets.length()
+  let tex = device
+    .create_texture(
+      TextureDescriptor::new(
+        usage=TextureUsage::render_attachment() | TextureUsage::copy_dst(),
+        size=Extent3D::new(width=4U, height=4U),
+        format=TextureFormat::RGBA8Unorm,
+      ),
+    )
+    .unwrap()
+  let view = tex.create_view().unwrap()
+  let empty_offs : FixedArray[UInt32] = []
+  let one_off : FixedArray[UInt32] = [0U]
+
+  let r_enc = device.create_command_encoder_unlabeled().unwrap()
+  let rpass = r_enc
+    .begin_render_pass_1color(
+      view,
+      None,
+      LoadOp::Clear,
+      StoreOp::Store,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+    )
+    .unwrap()
+  hw_fast_rpass_set_bind_group_n(rpass, 0U, 0UL, -1, empty_offs)
+  hw_fast_rpass_set_bind_group_n(rpass, 0U, 0UL, 1, empty_offs)
+  hw_fast_rpass_set_bind_group_n(rpass, 0U, 0UL, 4, one_off)
+  rpass.end()
+  rpass.release()
+  let rcmd = r_enc.finish_unlabeled().unwrap()
+  r_enc.release()
+
+  let c_enc = device.create_command_encoder_unlabeled().unwrap()
+  let cpass = c_enc.begin_compute_pass_unlabeled().unwrap()
+  hw_fast_cpass_set_bind_group_n(cpass, 0U, 0UL, -1, empty_offs)
+  hw_fast_cpass_set_bind_group_n(cpass, 0U, 0UL, 1, empty_offs)
+  hw_fast_cpass_set_bind_group_n(cpass, 0U, 0UL, 4, one_off)
+  cpass.end()
+  cpass.release()
+  let ccmd = c_enc.finish_unlabeled().unwrap()
+  c_enc.release()
+  queue.submit_slice([rcmd, ccmd][:])
+  rcmd.release()
+  ccmd.release()
+
+  // 4. hw_fast_queue_write_texture_slice: negative offsets/lengths and OOB slice bounds
+  let aspect_all = TextureAspect::All.to_uint()
+  hw_fast_queue_write_texture_slice(
+    queue, tex, 0U, 0U, 0U, 0U, aspect_all, poison, -1, 4, 16U, 4U, 1U, 1U, 1U,
+  )
+  hw_fast_queue_write_texture_slice(
+    queue, tex, 0U, 0U, 0U, 0U, aspect_all, poison, 0, -1, 16U, 4U, 1U, 1U, 1U,
+  )
+  hw_fast_queue_write_texture_slice(
+    queue, tex, 0U, 0U, 0U, 0U, aspect_all, poison, 16, 4, 16U, 4U, 1U, 1U, 1U,
+  )
+  hw_fast_queue_write_texture_slice(
+    queue, tex, 0U, 0U, 0U, 0U, aspect_all, poison, 2, 4, 16U, 4U, 1U, 1U, 1U,
+  )
+
+  let (pop_status, err_kind, err_msg) = wbtest_pop_error_scope(instance, device)
+  assert_eq(pop_status, PopErrorScopeStatus::Success)
+  assert_eq(err_kind, ErrorType::NoError)
+  assert_eq(err_msg, "")
+
+  view.release()
+  tex.release()
+  readback.release()
+  buf.release()
+  queue.release()
+  device.release()
+  instance.release()
+}
