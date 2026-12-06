@@ -66,7 +66,7 @@ static void hw_fail(const char *what) {
 static hw_r hw_reader(moonbit_bytes_t b) {
   hw_r r;
   r.p = b;
-  r.end = b + Moonbit_array_length(b);
+  r.end = b ? (b + Moonbit_array_length(b)) : NULL;
   r.blocks = NULL;
   r.saved_tls_used = hw_tls_used;
   return r;
@@ -252,12 +252,13 @@ static void hw_q_push(hw_w *w) {
    wgpuBufferRead/WriteMappedRange unimplemented. */
 moonbit_bytes_t holt_wgpu_buffer_copy_mapped_range(WGPUBuffer buffer, uint64_t offset, uint64_t size,
                                                    int32_t *ok) {
-  if (size > (uint64_t)INT32_MAX) {
-    *ok = 0;
+  int has_ok = (ok != NULL && Moonbit_array_length(ok) > 0);
+  if (buffer == NULL || size > (uint64_t)INT32_MAX || offset > (uint64_t)SIZE_MAX) {
+    if (has_ok) *ok = 0;
     return moonbit_make_bytes(0, 0);
   }
   const void *p = wgpuBufferGetConstMappedRange(buffer, (size_t)offset, (size_t)size);
-  *ok = p != NULL;
+  if (has_ok) *ok = p != NULL;
   if (!p || size == 0) {
     return moonbit_make_bytes(0, 0);
   }
@@ -267,6 +268,7 @@ moonbit_bytes_t holt_wgpu_buffer_copy_mapped_range(WGPUBuffer buffer, uint64_t o
 }
 
 int32_t holt_wgpu_buffer_fill_mapped_range(WGPUBuffer buffer, uint64_t offset, moonbit_bytes_t data) {
+  if (buffer == NULL || data == NULL || offset > (uint64_t)SIZE_MAX) return 0;
   size_t n = (size_t)Moonbit_array_length(data);
   void *p = wgpuBufferGetMappedRange(buffer, (size_t)offset, n);
   if (p == NULL) return 0;
@@ -2005,11 +2007,13 @@ uint64_t holt_wgpu_buffer_get_const_mapped_range(WGPUBuffer self, uint64_t offse
 }
 
 uint32_t holt_wgpu_buffer_read_mapped_range(WGPUBuffer self, uint64_t offset, moonbit_bytes_t data) {
+  if (self == NULL || data == NULL || offset > (uint64_t)SIZE_MAX) return (uint32_t)WGPUStatus_Error;
   WGPUStatus ret = wgpuBufferReadMappedRange(self, (size_t)offset, (void *)data, (size_t)Moonbit_array_length(data));
   return (uint32_t)ret;
 }
 
 uint32_t holt_wgpu_buffer_write_mapped_range(WGPUBuffer self, uint64_t offset, moonbit_bytes_t data) {
+  if (self == NULL || data == NULL || offset > (uint64_t)SIZE_MAX) return (uint32_t)WGPUStatus_Error;
   WGPUStatus ret = wgpuBufferWriteMappedRange(self, (size_t)offset, (const void *)data, (size_t)Moonbit_array_length(data));
   return (uint32_t)ret;
 }
@@ -2187,6 +2191,7 @@ void holt_wgpu_compute_pass_encoder_set_bind_group(WGPUComputePassEncoder self, 
 }
 
 void holt_wgpu_compute_pass_encoder_set_immediates(WGPUComputePassEncoder self, uint32_t offset, moonbit_bytes_t data) {
+  if (self == NULL || data == NULL) return;
   wgpuComputePassEncoderSetImmediates(self, offset, (const void *)data, (size_t)Moonbit_array_length(data));
 }
 
@@ -2525,10 +2530,12 @@ uint64_t holt_wgpu_queue_on_submitted_work_done(WGPUQueue self, uint64_t token) 
 }
 
 void holt_wgpu_queue_write_buffer(WGPUQueue self, WGPUBuffer buffer, uint64_t bufferOffset, moonbit_bytes_t data) {
+  if (self == NULL || buffer == NULL || data == NULL) return;
   wgpuQueueWriteBuffer(self, buffer, bufferOffset, (const void *)data, (size_t)Moonbit_array_length(data));
 }
 
 void holt_wgpu_queue_write_texture(WGPUQueue self, moonbit_bytes_t data, moonbit_bytes_t args) {
+  if (self == NULL || data == NULL || args == NULL) return;
   hw_r r = hw_reader(args);
   WGPUTexelCopyTextureInfo const *a_destination = NULL;
   { WGPUTexelCopyTextureInfo *p = (WGPUTexelCopyTextureInfo *)hw_alloc(&r, sizeof *p); hw_dec_texel_copy_texture_info(&r, p); a_destination = p; }
@@ -2568,6 +2575,7 @@ void holt_wgpu_render_bundle_encoder_set_bind_group(WGPURenderBundleEncoder self
 }
 
 void holt_wgpu_render_bundle_encoder_set_immediates(WGPURenderBundleEncoder self, uint32_t offset, moonbit_bytes_t data) {
+  if (self == NULL || data == NULL) return;
   wgpuRenderBundleEncoderSetImmediates(self, offset, (const void *)data, (size_t)Moonbit_array_length(data));
 }
 
@@ -2643,6 +2651,7 @@ void holt_wgpu_render_pass_encoder_set_bind_group(WGPURenderPassEncoder self, ui
 }
 
 void holt_wgpu_render_pass_encoder_set_immediates(WGPURenderPassEncoder self, uint32_t offset, moonbit_bytes_t data) {
+  if (self == NULL || data == NULL) return;
   wgpuRenderPassEncoderSetImmediates(self, offset, (const void *)data, (size_t)Moonbit_array_length(data));
 }
 

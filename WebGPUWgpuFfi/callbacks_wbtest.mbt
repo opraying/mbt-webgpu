@@ -165,6 +165,26 @@ test "fast_ffi bounds guards reject OOB count, negative offsets, and empty out a
   cmd1.release()
   cmd2.release()
 
+  // Exercise heap-allocated `count > 16` branch in `hw_fast_queue_submit_n`:
+  // OOB count, null-element cleanup (`free(cmds)`), and 18 valid command buffers.
+  let many_cmds : Array[CommandBuffer] = []
+  let many_raw = FixedArray::make(18, 0UL)
+  for i = 0; i < 18; i = i + 1 {
+    let e = device.create_command_encoder_unlabeled().unwrap()
+    let c = e.finish_unlabeled().unwrap()
+    e.release()
+    many_cmds.push(c)
+    many_raw[i] = c.to_raw()
+  }
+  hw_fast_queue_submit_n(queue, 18, [many_raw[0]])
+  let bad_many = FixedArray::make(18, many_raw[0])
+  bad_many[17] = 0UL
+  hw_fast_queue_submit_n(queue, 18, bad_many)
+  hw_fast_queue_submit_n(queue, 18, many_raw)
+  for c in many_cmds {
+    c.release()
+  }
+
   // Map readback buffer and verify sentinel survived + empty out_ok does not OOB-write
   let map_cell : Ref[(MapAsyncStatus, String)?] = { val: None, }
   let _ = readback.map_async(MapMode::read(), 0UL, 16UL, fn(status, msg) {
@@ -179,6 +199,15 @@ test "fast_ffi bounds guards reject OOB count, negative offsets, and empty out a
     readback, 0UL, 16UL, 0UL, 4U, 4U, 1U, empty_ok,
   )
   assert_eq(copied_empty_ok, sentinel)
+  // `glue.gen.c` `holt_wgpu_buffer_copy_mapped_range` must also guard empty `ok` and oversized `size`
+  let copied_glue_empty_ok = hw_buffer_copy_mapped_range(
+    readback, 0UL, 4UL, empty_ok,
+  )
+  assert_eq(copied_glue_empty_ok, sentinel)
+  let copied_glue_oversize = hw_buffer_copy_mapped_range(
+    readback, 0UL, 0x8000_0000UL, empty_ok,
+  )
+  assert_eq(copied_glue_oversize.length(), 0)
   let copied = readback.copy_mapped_slice(
     map_offset=0UL,
     map_size=16UL,
@@ -215,6 +244,7 @@ test "fast_ffi bounds guards reject OOB count, negative offsets, and empty out a
       1.0,
     )
     .unwrap()
+  hw_fast_rpass_set_bind_group_n(rpass, 0U, 0UL, 0, empty_offs)
   hw_fast_rpass_set_bind_group_n(rpass, 0U, 0UL, -1, empty_offs)
   hw_fast_rpass_set_bind_group_n(rpass, 0U, 0UL, 1, empty_offs)
   hw_fast_rpass_set_bind_group_n(rpass, 0U, 0UL, 4, one_off)
@@ -225,6 +255,7 @@ test "fast_ffi bounds guards reject OOB count, negative offsets, and empty out a
 
   let c_enc = device.create_command_encoder_unlabeled().unwrap()
   let cpass = c_enc.begin_compute_pass_unlabeled().unwrap()
+  hw_fast_cpass_set_bind_group_n(cpass, 0U, 0UL, 0, empty_offs)
   hw_fast_cpass_set_bind_group_n(cpass, 0U, 0UL, -1, empty_offs)
   hw_fast_cpass_set_bind_group_n(cpass, 0U, 0UL, 1, empty_offs)
   hw_fast_cpass_set_bind_group_n(cpass, 0U, 0UL, 4, one_off)

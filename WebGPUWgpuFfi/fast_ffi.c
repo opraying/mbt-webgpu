@@ -33,8 +33,8 @@ void mbt_wgpu_fast_queue_submit_one(WGPUQueue queue, WGPUCommandBuffer cmd) {
 }
 
 void mbt_wgpu_fast_queue_submit_n(WGPUQueue queue, int32_t count, const uint64_t *cmds_raw) {
-  if (queue == NULL) return;
-  if (count <= 0) {
+  if (queue == NULL || count < 0) return;
+  if (count == 0) {
     wgpuQueueSubmit(queue, 0, NULL);
     return;
   }
@@ -119,8 +119,8 @@ void mbt_wgpu_fast_rpass_set_bind_group_n(
     uint64_t group_raw,
     int32_t count,
     const uint32_t *offsets) {
-  if (pass == NULL) return;
-  if (count <= 0) {
+  if (pass == NULL || count < 0) return;
+  if (count == 0) {
     wgpuRenderPassEncoderSetBindGroup(
         pass, group_index, (WGPUBindGroup)(uintptr_t)group_raw, 0, NULL);
     return;
@@ -148,8 +148,8 @@ void mbt_wgpu_fast_cpass_set_bind_group_n(
     uint64_t group_raw,
     int32_t count,
     const uint32_t *offsets) {
-  if (pass == NULL) return;
-  if (count <= 0) {
+  if (pass == NULL || count < 0) return;
+  if (count == 0) {
     wgpuComputePassEncoderSetBindGroup(
         pass, group_index, (WGPUBindGroup)(uintptr_t)group_raw, 0, NULL);
     return;
@@ -248,7 +248,7 @@ moonbit_bytes_t mbt_wgpu_fast_buffer_copy_mapped_rows(
     int32_t *out_ok) {
   int has_ok = (out_ok != NULL && Moonbit_array_length(out_ok) > 0);
   if (has_ok) *out_ok = 0;
-  if (buffer == NULL) {
+  if (buffer == NULL || map_offset > (uint64_t)SIZE_MAX || map_size > (uint64_t)SIZE_MAX) {
     return moonbit_make_bytes(0, 0);
   }
   uint64_t dst_total = (uint64_t)dst_row_len * (uint64_t)rows;
