@@ -1,6 +1,8 @@
-diff -ruN before/src/extras.rs after/src/extras.rs
---- before/src/extras.rs	1970-01-01 08:00:00.000000000 +0800
-+++ after/src/extras.rs	2026-11-06 22:43:14.447720000 +0800
+diff --git a/src/extras.rs b/src/extras.rs
+new file mode 100644
+index 0000000..0070685
+--- /dev/null
++++ b/src/extras.rs
 @@ -0,0 +1,499 @@
 +use crate::{
 +    conv, format_error, native, utils::str_into_string_view, WGPUBufferImpl, NULL_FUTURE,
@@ -501,10 +503,11 @@ diff -ruN before/src/extras.rs after/src/extras.rs
 +) -> native::WGPUTextureViewDimension {
 +    native::WGPUTextureViewDimension_Undefined
 +}
-diff -ruN before/src/lib.rs after/src/lib.rs
---- before/src/lib.rs	2026-11-06 22:42:29.084253000 +0800
-+++ after/src/lib.rs	2026-11-06 22:43:14.447826000 +0800
-@@ -31,6 +31,7 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index c54148c..add58b3 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -31,6 +31,7 @@ use wgc::{
  use crate::conv::map_primitive_state;
  
  pub mod conv;
@@ -512,7 +515,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  pub mod logging;
  pub mod unimplemented;
  pub mod utils;
-@@ -87,6 +88,8 @@
+@@ -87,6 +88,8 @@ impl Drop for WGPUBindGroupLayoutImpl {
  struct BufferData {
      usage: native::WGPUBufferUsage,
      size: u64,
@@ -521,7 +524,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  }
  pub struct WGPUBufferImpl {
      context: Arc<Context>,
-@@ -314,6 +317,7 @@
+@@ -314,6 +317,7 @@ impl Drop for WGPUSamplerImpl {
  pub struct WGPUShaderModuleImpl {
      context: Arc<Context>,
      id: Option<id::ShaderModuleId>,
@@ -529,7 +532,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  }
  impl Drop for WGPUShaderModuleImpl {
      fn drop(&mut self) {
-@@ -454,6 +458,10 @@
+@@ -454,6 +458,10 @@ pub enum Error {
          source: Box<dyn error::Error + Send + 'static>,
          description: String,
      },
@@ -540,7 +543,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  }
  
  impl error::Error for Error {
-@@ -462,6 +470,7 @@
+@@ -462,6 +470,7 @@ impl error::Error for Error {
              Error::DeviceLost { source } => Some(source.as_ref()),
              Error::OutOfMemory { source } => Some(source.as_ref()),
              Error::Validation { source, .. } => Some(source.as_ref()),
@@ -548,7 +551,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
          }
      }
  }
-@@ -472,6 +481,7 @@
+@@ -472,6 +481,7 @@ impl Display for Error {
              Error::DeviceLost { .. } => f.write_str("Device lost"),
              Error::OutOfMemory { .. } => f.write_str("Out of Memory"),
              Error::Validation { description, .. } => f.write_str(description),
@@ -556,7 +559,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
          }
      }
  }
-@@ -482,6 +492,8 @@
+@@ -482,6 +492,8 @@ pub enum ErrorFilter {
      OutOfMemory,
      /// Catch only validation errors.
      Validation,
@@ -565,7 +568,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  }
  
  type ErrorSink = Arc<Mutex<ErrorSinkRaw>>;
-@@ -536,6 +548,10 @@
+@@ -536,6 +548,10 @@ impl ErrorSinkRaw {
                  native::WGPUErrorType_Validation,
                  crate::ErrorFilter::Validation,
              ),
@@ -576,7 +579,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
          };
  
          match self
-@@ -605,41 +621,68 @@
+@@ -605,41 +621,68 @@ fn handle_error_fatal(
      panic!("Error in {operation}: {f}", f = format_error(&cause));
  }
  
@@ -666,7 +669,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  }
  
  // webgpu.h functions
-@@ -682,47 +725,6 @@
+@@ -682,47 +725,6 @@ pub unsafe extern "C" fn wgpuGetInstanceLimits(
      native::WGPUStatus_Success
  }
  
@@ -714,7 +717,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  // Adapter methods
  
  #[no_mangle]
-@@ -946,6 +948,10 @@
+@@ -946,6 +948,10 @@ pub unsafe extern "C" fn wgpuBindGroupLayoutRelease(
  pub unsafe extern "C" fn wgpuBufferDestroy(buffer: native::WGPUBuffer) {
      let (buffer_id, context) = {
          let buffer = buffer.as_ref().expect("invalid buffer");
@@ -725,7 +728,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
          (buffer.id, &buffer.context)
      };
      // Per spec, no error to report. Even calling destroy multiple times is valid.
-@@ -1024,13 +1030,28 @@
+@@ -1024,13 +1030,28 @@ pub unsafe extern "C" fn wgpuBufferMapAsync(
      size: usize,
      callback_info: native::WGPUBufferMapCallbackInfo,
  ) -> native::WGPUFuture {
@@ -756,7 +759,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
      let operation = wgc::resource::BufferMapOperation {
          host: match mode as native::WGPUMapMode {
              native::WGPUMapMode_Write => wgc::device::HostMap::Write,
-@@ -1038,6 +1059,18 @@
+@@ -1038,6 +1059,18 @@ pub unsafe extern "C" fn wgpuBufferMapAsync(
              _ => panic!("invalid map mode"),
          },
          callback: Some(Box::new(move |result: resource::BufferAccessResult| {
@@ -775,7 +778,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
              let (status, message) = match result {
                  Ok(()) => (native::WGPUMapAsyncStatus_Success, String::default()),
                  Err(cause) => {
-@@ -1081,6 +1114,10 @@
+@@ -1081,6 +1114,10 @@ pub unsafe extern "C" fn wgpuBufferMapAsync(
  pub unsafe extern "C" fn wgpuBufferUnmap(buffer: native::WGPUBuffer) {
      let (buffer_id, context, error_sink) = {
          let buffer = buffer.as_ref().expect("invalid buffer");
@@ -786,18 +789,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
          (buffer.id, &buffer.context, &buffer.error_sink)
      };
  
-@@ -1250,8 +1287,8 @@
-                 })
-                 .collect(),
-         ),
--        depth_stencil_attachment: depth_stencil_attachment.as_ref(),
--        timestamp_writes: timestamp_writes.as_ref(),
-+        depth_stencil_attachment,
-+        timestamp_writes,
-         occlusion_query_set: descriptor.occlusionQuerySet.as_ref().map(|v| v.id),
-         multiview_mask: None,
-     };
-@@ -1989,6 +2026,11 @@
+@@ -1989,6 +2026,11 @@ pub unsafe extern "C" fn wgpuDeviceCreateBuffer(
      };
  
      let (buffer_id, error) = context.device_create_buffer(device_id, &desc, None);
@@ -809,7 +801,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
      if let Some(cause) = error {
          handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateBuffer");
      }
-@@ -2000,6 +2042,7 @@
+@@ -2000,6 +2042,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateBuffer(
          data: BufferData {
              usage: descriptor.usage,
              size: descriptor.size,
@@ -817,7 +809,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
          },
      }))
  }
-@@ -2042,6 +2085,28 @@
+@@ -2042,6 +2085,28 @@ pub unsafe extern "C" fn wgpuDeviceCreateComputePipeline(
      device: native::WGPUDevice,
      descriptor: Option<&native::WGPUComputePipelineDescriptor>,
  ) -> native::WGPUComputePipeline {
@@ -846,7 +838,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
      let (device_id, context, error_sink) = {
          let device = device.as_ref().expect("invalid device");
          (device.id, &device.context, &device.error_sink)
-@@ -2081,28 +2146,23 @@
+@@ -2081,28 +2146,23 @@ pub unsafe extern "C" fn wgpuDeviceCreateComputePipeline(
  
      let (compute_pipeline_id, error) =
          context.device_create_compute_pipeline(device_id, &desc, None);
@@ -889,30 +881,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  }
  
  #[no_mangle]
-@@ -2193,15 +2253,14 @@
-         multiview: None,
-     };
- 
--    match wgc::command::RenderBundleEncoder::new(&desc, device_id) {
--        Ok(encoder) => Arc::into_raw(Arc::new(WGPURenderBundleEncoderImpl {
--            context: context.clone(),
--            encoder: Box::into_raw(Box::new(Some(Box::into_raw(Box::new(encoder))))),
--        })),
--        Err(cause) => {
--            handle_error_fatal(cause, "wgpuDeviceCreateRenderBundleEncoder");
--        }
-+    let (encoder, error) = context.device_create_render_bundle_encoder(device_id, &desc);
-+    if let Some(cause) = error {
-+        handle_error_fatal(cause, "wgpuDeviceCreateRenderBundleEncoder");
-     }
-+    Arc::into_raw(Arc::new(WGPURenderBundleEncoderImpl {
-+        context: context.clone(),
-+        encoder: Box::into_raw(Box::new(Some(Box::into_raw(encoder)))),
-+    }))
- }
- 
- #[no_mangle]
-@@ -2209,6 +2268,26 @@
+@@ -2208,6 +2268,26 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
      device: native::WGPUDevice,
      descriptor: Option<&native::WGPURenderPipelineDescriptor>,
  ) -> native::WGPURenderPipeline {
@@ -939,36 +908,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
      let (device_id, context, error_sink) = {
          let device = device.as_ref().expect("invalid device");
          (device.id, &device.context, &device.error_sink)
-@@ -2243,7 +2322,7 @@
-             buffers: Cow::Owned(
-                 make_slice(descriptor.vertex.buffers, descriptor.vertex.bufferCount)
-                     .iter()
--                    .map(|buffer| wgc::pipeline::VertexBufferLayout {
-+                    .map(|buffer| Some(wgc::pipeline::VertexBufferLayout {
-                         array_stride: buffer.arrayStride,
-                         step_mode: match buffer.stepMode {
-                             native::WGPUVertexStepMode_Undefined if buffer.attributeCount > 0 => {
-@@ -2251,9 +2330,7 @@
-                             }
-                             native::WGPUVertexStepMode_Vertex => wgt::VertexStepMode::Vertex,
-                             native::WGPUVertexStepMode_Instance => wgt::VertexStepMode::Instance,
--                            | native::WGPUVertexStepMode_Undefined => {
--                                panic!("Unused vertex buffers are currently not supported in vertex buffer layout. Instead, use a vertex buffer with no attributes and a defined vertex step mode.")
--                            }
-+                            native::WGPUVertexStepMode_Undefined => return None,
-                             _ => panic!("invalid vertex step mode for vertex buffer layout"),
-                         },
-                         attributes: Cow::Owned(
-@@ -2267,7 +2344,7 @@
-                                 })
-                                 .collect(),
-                         ),
--                    })
-+                    }))
-                     .collect(),
-             ),
-         },
-@@ -2365,24 +2442,19 @@
+@@ -2362,24 +2442,19 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
      };
  
      let (render_pipeline_id, error) = context.device_create_render_pipeline(device_id, &desc, None);
@@ -1004,7 +944,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
  }
  
  #[no_mangle]
-@@ -2473,11 +2545,13 @@
+@@ -2470,11 +2545,13 @@ unsafe fn create_shader_module_impl(
      ) {
          Ok(source) => source,
          Err(cause) => {
@@ -1018,7 +958,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
              }));
          }
      };
-@@ -2489,13 +2563,16 @@
+@@ -2486,13 +2563,16 @@ unsafe fn create_shader_module_impl(
  
      let (shader_module_id, error) =
          context.device_create_shader_module(device_id, &desc, source, None);
@@ -1035,7 +975,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
      }))
  }
  
-@@ -2723,6 +2800,7 @@
+@@ -2720,6 +2800,7 @@ pub unsafe extern "C" fn wgpuDevicePopErrorScope(
              let typ = match error {
                  crate::Error::OutOfMemory { .. } => native::WGPUErrorType_OutOfMemory,
                  crate::Error::Validation { .. } => native::WGPUErrorType_Validation,
@@ -1043,7 +983,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
                  // We handle device lost error early in ErrorSinkRaw::handle_error
                  // so we should never get device lost error here.
                  crate::Error::DeviceLost { .. } => unreachable!(),
-@@ -2767,6 +2845,7 @@
+@@ -2764,6 +2845,7 @@ pub unsafe extern "C" fn wgpuDevicePushErrorScope(
          filter: match filter {
              native::WGPUErrorFilter_Validation => ErrorFilter::Validation,
              native::WGPUErrorFilter_OutOfMemory => ErrorFilter::OutOfMemory,
@@ -1051,62 +991,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
              _ => panic!("invalid error filter"),
          },
      });
-@@ -2871,6 +2950,7 @@
-                 },
-                 force_fallback_adapter: options.forceFallbackAdapter != 0,
-                 compatible_surface: options.compatibleSurface.as_ref().map(|surface| surface.id),
-+                apply_limit_buckets: false,
-             },
-             match options.backendType {
-                 native::WGPUBackendType_Undefined => wgt::Backends::all(),
-@@ -2951,7 +3031,7 @@
-         None => wgt::Backends::all(),
-     };
- 
--    let result = context.enumerate_adapters(inputs);
-+    let result = context.enumerate_adapters(inputs, false);
-     let count = result.len();
- 
-     if !adapters.is_null() {
-@@ -3297,7 +3377,7 @@
-     let context = &bundle.context;
-     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
-     let encoder = encoder.take().expect("invalid render bundle");
--    let encoder = Box::from_raw(encoder);
-+    let mut encoder = Box::from_raw(encoder);
- 
-     let desc = match descriptor {
-         Some(descriptor) => wgt::RenderBundleDescriptor {
-@@ -3306,7 +3386,7 @@
-         None => wgt::RenderBundleDescriptor::default(),
-     };
- 
--    let (render_bundle_id, error) = context.render_bundle_encoder_finish(*encoder, &desc, None);
-+    let (render_bundle_id, error) = context.render_bundle_encoder_finish(&mut encoder, &desc, None);
-     if let Some(cause) = error {
-         handle_error_fatal(cause, "wgpuRenderBundleEncoderFinish");
-     }
-@@ -3437,8 +3517,7 @@
-     size: u64,
- ) {
-     let bundle = bundle.as_ref().expect("invalid render bundle");
--    // TODO: as per webgpu.h buffer is nullable
--    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
-+    let buffer_id = buffer.as_ref().map(|buffer| buffer.id);
-     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
-     let encoder = encoder.expect("invalid render bundle");
-     let encoder = encoder.as_mut().unwrap();
-@@ -3892,8 +3971,7 @@
-     size: u64,
- ) {
-     let pass = pass.as_ref().expect("invalid render pass");
--    // TODO: as per webgpu.h buffer is nullable
--    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
-+    let buffer_id = buffer.as_ref().map(|buffer| buffer.id);
-     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
- 
-     match pass.context.render_pass_set_vertex_buffer(
-@@ -4543,7 +4621,9 @@
+@@ -4539,7 +4621,9 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
  
      let (shader_module_id, error) =
          context.device_create_shader_module_passthrough(device_id, &desc, None);
@@ -1116,7 +1001,7 @@ diff -ruN before/src/lib.rs after/src/lib.rs
          handle_error(
              error_sink,
              cause,
-@@ -4555,6 +4635,7 @@
+@@ -4551,6 +4635,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
      Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
          context: context.clone(),
          id: Some(shader_module_id),
@@ -1124,9 +1009,10 @@ diff -ruN before/src/lib.rs after/src/lib.rs
      }))
  }
  
-diff -ruN before/src/unimplemented.rs after/src/unimplemented.rs
---- before/src/unimplemented.rs	2026-11-06 22:42:29.084351000 +0800
-+++ after/src/unimplemented.rs	2026-11-06 22:43:14.447928000 +0800
+diff --git a/src/unimplemented.rs b/src/unimplemented.rs
+index 33bf84c..1d70367 100644
+--- a/src/unimplemented.rs
++++ b/src/unimplemented.rs
 @@ -1,259 +1,3 @@
 -use crate::native;
 -
