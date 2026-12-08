@@ -1,6 +1,6 @@
 ///|
 test "WebGPU version string" {
-  assert_eq(@WebGPU.version(), "0.6.3")
+  assert_eq(@WebGPU.version(), "0.6.4")
 }
 
 ///|
