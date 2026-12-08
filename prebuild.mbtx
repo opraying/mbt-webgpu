@@ -45,7 +45,7 @@ fn finish_create_string(handle : XStringCreateHandle) -> XExternString = "__moon
 fn begin_read_byte_array(s : XExternByteArray) -> XByteArrayReadHandle = "__moonbit_fs_unstable" "begin_read_byte_array"
 
 ///|
-fn byte_array_read_byte(handle : XByteArrayReadHandle) -> Int = "__moonbit_fs_unstable" "byte_array_read_byte"
+fn byte_array_read_byte(handle : XByteArrayReadHandle) -> Int32 = "__moonbit_fs_unstable" "byte_array_read_byte"
 
 ///|
 fn finish_read_byte_array(handle : XByteArrayReadHandle) = "__moonbit_fs_unstable" "finish_read_byte_array"
@@ -54,7 +54,7 @@ fn finish_read_byte_array(handle : XByteArrayReadHandle) = "__moonbit_fs_unstabl
 fn begin_create_byte_array() -> XByteArrayCreateHandle = "__moonbit_fs_unstable" "begin_create_byte_array"
 
 ///|
-fn byte_array_append_byte(handle : XByteArrayCreateHandle, ch : Int) = "__moonbit_fs_unstable" "byte_array_append_byte"
+fn byte_array_append_byte(handle : XByteArrayCreateHandle, ch : Int32) = "__moonbit_fs_unstable" "byte_array_append_byte"
 
 ///|
 fn finish_create_byte_array(
@@ -65,10 +65,10 @@ fn finish_create_byte_array(
 fn path_exists_ffi(path : XExternString) -> Bool = "__moonbit_fs_unstable" "path_exists"
 
 ///|
-fn create_dir_ffi(path : XExternString) -> Int = "__moonbit_fs_unstable" "create_dir_new"
+fn create_dir_ffi(path : XExternString) -> Int32 = "__moonbit_fs_unstable" "create_dir_new"
 
 ///|
-fn read_file_to_bytes_ffi(path : XExternString) -> Int = "__moonbit_fs_unstable" "read_file_to_bytes_new"
+fn read_file_to_bytes_ffi(path : XExternString) -> Int32 = "__moonbit_fs_unstable" "read_file_to_bytes_new"
 
 ///|
 fn get_file_content_ffi() -> XExternByteArray = "__moonbit_fs_unstable" "get_file_content"
@@ -77,13 +77,13 @@ fn get_file_content_ffi() -> XExternByteArray = "__moonbit_fs_unstable" "get_fil
 fn write_bytes_to_file_ffi(
   path : XExternString,
   content : XExternByteArray,
-) -> Int = "__moonbit_fs_unstable" "write_bytes_to_file_new"
+) -> Int32 = "__moonbit_fs_unstable" "write_bytes_to_file_new"
 
 ///|
-fn io_write_char(fd : Int, ch : Int) = "__moonbit_io_unstable" "write_char"
+fn io_write_char(fd : Int32, ch : Int32) = "__moonbit_io_unstable" "write_char"
 
 ///|
-fn io_flush(fd : Int) = "__moonbit_io_unstable" "flush"
+fn io_flush(fd : Int32) = "__moonbit_io_unstable" "flush"
 
 ///|
 fn eprintln(s : String) -> Unit {
@@ -169,7 +169,10 @@ fn read_bytes(p : String) -> Bytes? {
 
 ///|
 fn write_bytes(p : String, data : Bytes) -> Unit {
-  let _ = write_bytes_to_file_ffi(string_to_extern(p), byte_array_to_extern(data))
+  let _ = write_bytes_to_file_ffi(
+    string_to_extern(p),
+    byte_array_to_extern(data),
+  )
 }
 
 ///|
@@ -186,7 +189,11 @@ fn parent_dir(p : String) -> String {
     }
   }
   if last <= 0 {
-    if last == 0 { "/" } else { "" }
+    if last == 0 {
+      "/"
+    } else {
+      ""
+    }
   } else {
     norm.unsafe_substring(start=0, end=last)
   }
@@ -371,7 +378,7 @@ fn detect_host_target() -> String {
       for i = 0; i < lim; i = i + 1 {
         let ch = b[i].to_int()
         if ch >= 32 && ch < 127 {
-          sb.write_char(Int::unsafe_to_char(ch))
+          sb.write_char(Int32::unsafe_to_char(ch))
         }
       }
       let txt = sb.to_string().to_lower()
@@ -445,17 +452,21 @@ fn build_link_flags(target : String, lib_dir : String) -> String {
   let q = quote_if_ws(lib_dir)
   match target {
     "macos-aarch64" =>
-      "-L" + q + " -lwgpu_native -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOKit -framework IOSurface -lobjc"
+      "-L" +
+      q +
+      " -lwgpu_native -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOKit -framework IOSurface -lobjc"
     "ios-aarch64" | "ios-aarch64-simulator" =>
-      "-L" + q + " -lwgpu_native -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOSurface -lobjc"
+      "-L" +
+      q +
+      " -lwgpu_native -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOSurface -lobjc"
     "linux-aarch64" | "linux-x86_64" =>
       "-L" + q + " -lwgpu_native -ldl -lm -lpthread"
-    "android-aarch64" =>
-      "-L" + q + " -lwgpu_native -landroid -llog -ldl -lm"
+    "android-aarch64" => "-L" + q + " -lwgpu_native -landroid -llog -ldl -lm"
     "windows-x86_64-msvc" => {
       let posix_lib = lib_dir.replace_all(old="\\", new="/")
       let lib_file = quote_if_ws(posix_lib + "/wgpu_native.lib")
-      lib_file + " d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib user32.lib gdi32.lib kernel32.lib ws2_32.lib advapi32.lib bcrypt.lib ntdll.lib userenv.lib ole32.lib oleaut32.lib propsys.lib runtimeobject.lib opengl32.lib"
+      lib_file +
+      " d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib user32.lib gdi32.lib kernel32.lib ws2_32.lib advapi32.lib bcrypt.lib ntdll.lib userenv.lib ole32.lib oleaut32.lib propsys.lib runtimeobject.lib opengl32.lib"
     }
     _ => ""
   }

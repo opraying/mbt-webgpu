@@ -8,7 +8,7 @@ priv struct Wire {
 ///|
 fn Wire::new() -> Wire {
   // Pre-sized: most descriptors fit, so packing never regrows the buffer.
-  { buf: Array(capacity=128) }
+  { buf: Array(capacity=128), }
 }
 
 ///|

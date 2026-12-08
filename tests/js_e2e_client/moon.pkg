@@ -2,8 +2,8 @@ import {
   "opraying/webgpu/WebGPU" @gpu,
   "opraying/webgpu/WebGPUBrowser" @browser,
   "opraying/webgpu_conformance" @conf,
-  "opraying/js/JsRuntime" @JsRuntime,
-  "opraying/js/WebGPU" @WebGPU,
+  "opraying/js/JsRuntime",
+  "opraying/js/WebGPU",
 }
 
 pkgtype(kind: "executable")

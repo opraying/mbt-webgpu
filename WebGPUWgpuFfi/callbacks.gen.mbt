@@ -301,7 +301,7 @@ fn DeviceCallbackTokens::from_range(
       uncaptured_error = t
     }
   }
-  { device_lost, uncaptured_error }
+  { device_lost, uncaptured_error, }
 }
 
 ///|
