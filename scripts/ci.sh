@@ -16,6 +16,9 @@ node scripts/check-mbt-idioms.mjs
 echo "==> 2. moonfmt (tracked MoonBit sources)"
 ./scripts/check-fmt.sh check
 
+echo "==> 2b. version() matches moon.mod (scripts/check-version.sh)"
+./scripts/check-version.sh WebGPU/api.mbt
+
 echo "==> 3. whole-module 0-warning check (native + js)"
 ./scripts/webgpu-build.sh check
 
