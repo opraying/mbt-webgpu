@@ -219,7 +219,9 @@ pub fn GpuState::set_canvas_format(
   self : GpuState,
   format : TextureFormat,
 ) -> Unit raise GpuError {
-  ensure(format.is_canvas_format(), "\{format.name()} is not a canvas format")
+  if !format.is_canvas_format() {
+    raise GpuError("\{format.name()} is not a canvas format")
+  }
   self.canvas_format = format
 }
 
@@ -461,10 +463,9 @@ pub fn[E : GpuExecutor] GpuState::create_region(
   height : UInt32,
   node_id~ : Int32? = None,
 ) -> UInt32 raise GpuError {
-  ensure(
-    self.regions.length() < REGION_SLOT_LIMIT,
-    "GPU region limit (\{REGION_SLOT_LIMIT}) reached",
-  )
+  if !(self.regions.length() < REGION_SLOT_LIMIT) {
+    raise GpuError("GPU region limit (\{REGION_SLOT_LIMIT}) reached")
+  }
   let handle = self.next_region
   ensure(handle != 0xffffffff, "GPU region handle space exhausted")
   self.next_region = handle + 1
@@ -596,10 +597,11 @@ fn[E : GpuExecutor] GpuState::region_view(
     return existing
   }
   if descriptor is Some({ format: Some(format), .. }) {
-    ensure(
-      format == region.format || region.view_formats.contains(format),
-      "region view format \{format.name()} is not the canvas format and not in viewFormats",
-    )
+    if !(format == region.format || region.view_formats.contains(format)) {
+      raise GpuError(
+        "region view format \{format.name()} is not the canvas format and not in viewFormats",
+      )
+    }
   }
   let view = self.views.insert({ texture_format: region.format, })
   errdefer self.views.discard(view)

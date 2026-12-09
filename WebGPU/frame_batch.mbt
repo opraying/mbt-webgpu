@@ -511,98 +511,100 @@ pub fn decode_batch_pass_commands(
 // ============================================================================
 
 ///|
+/// Growable LE writer over `@buffer.Buffer` (amortized bulk growth and a
+/// single memcpy in `to_bytes`, instead of per-byte `Array[Byte]` pushes and a
+/// closure-driven `Bytes::makei` copy).
 priv struct BatchByteWriter {
-  buf : Array[Byte]
+  buf : @buffer.Buffer
 }
 
 ///|
 fn BatchByteWriter::new() -> BatchByteWriter {
-  { buf: [], }
+  { buf: @buffer.Buffer(capacity=256), }
 }
 
 ///|
 fn BatchByteWriter::write_u8(self : BatchByteWriter, v : Byte) -> Unit {
-  self.buf.push(v)
+  self.buf.write_byte(v)
 }
 
 ///|
 fn BatchByteWriter::write_bool(self : BatchByteWriter, b : Bool) -> Unit {
-  self.buf.push(if b { b'\x01' } else { b'\x00' })
+  self.buf.write_byte(if b { b'\x01' } else { b'\x00' })
 }
 
 ///|
 fn BatchByteWriter::write_u32_le(self : BatchByteWriter, v : UInt32) -> Unit {
-  self.buf.push((v & 0xFFU).to_byte())
-  self.buf.push(((v >> 8) & 0xFFU).to_byte())
-  self.buf.push(((v >> 16) & 0xFFU).to_byte())
-  self.buf.push(((v >> 24) & 0xFFU).to_byte())
+  self.buf.write_uint_le(v)
 }
 
 ///|
 fn BatchByteWriter::write_u64_le(self : BatchByteWriter, v : UInt64) -> Unit {
-  self.buf.push((v & 0xFFUL).to_byte())
-  self.buf.push(((v >> 8) & 0xFFUL).to_byte())
-  self.buf.push(((v >> 16) & 0xFFUL).to_byte())
-  self.buf.push(((v >> 24) & 0xFFUL).to_byte())
-  self.buf.push(((v >> 32) & 0xFFUL).to_byte())
-  self.buf.push(((v >> 40) & 0xFFUL).to_byte())
-  self.buf.push(((v >> 48) & 0xFFUL).to_byte())
-  self.buf.push(((v >> 56) & 0xFFUL).to_byte())
+  self.buf.write_uint64_le(v)
 }
 
 ///|
 fn BatchByteWriter::write_f32_le(self : BatchByteWriter, v : Float) -> Unit {
-  self.write_u32_le(v.reinterpret_as_uint())
+  self.buf.write_uint_le(v.reinterpret_as_uint())
 }
 
 ///|
 fn BatchByteWriter::write_f64_le(self : BatchByteWriter, v : Double) -> Unit {
-  self.write_u64_le(v.reinterpret_as_uint64())
+  self.buf.write_uint64_le(v.reinterpret_as_uint64())
 }
 
 ///|
 fn BatchByteWriter::write_bytes(self : BatchByteWriter, b : Bytes) -> Unit {
-  for i = 0; i < b.length(); i = i + 1 {
-    self.buf.push(b[i])
-  }
+  self.buf.write_bytes(b)
 }
 
 ///|
-fn encode_utf8_bytes(s : String) -> Array[Byte] {
-  let out : Array[Byte] = []
+/// UTF-8 byte length of `s` with the same per-`Char` mapping as
+/// `write_utf8_str` (lone surrogates take 3 bytes and are rejected on decode).
+fn utf8_encoded_len(s : String) -> Int32 {
+  let mut n = 0
   for c in s {
     let cp = c.to_int()
-    if cp <= 0x7F {
-      out.push(cp.to_byte())
+    n += if cp <= 0x7F {
+      1
     } else if cp <= 0x7FF {
-      out.push((0xC0 | (cp >> 6)).to_byte())
-      out.push((0x80 | (cp & 0x3F)).to_byte())
+      2
     } else if cp <= 0xFFFF {
-      out.push((0xE0 | (cp >> 12)).to_byte())
-      out.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
-      out.push((0x80 | (cp & 0x3F)).to_byte())
+      3
     } else {
-      out.push((0xF0 | (cp >> 18)).to_byte())
-      out.push((0x80 | ((cp >> 12) & 0x3F)).to_byte())
-      out.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
-      out.push((0x80 | (cp & 0x3F)).to_byte())
+      4
     }
   }
-  out
+  n
 }
 
 ///|
 fn BatchByteWriter::write_utf8_str(self : BatchByteWriter, s : String) -> Unit {
-  let encoded = encode_utf8_bytes(s)
-  self.write_u32_le(encoded.length().reinterpret_as_uint())
-  for b in encoded {
-    self.buf.push(b)
+  self.write_u32_le(utf8_encoded_len(s).reinterpret_as_uint())
+  let out = self.buf
+  for c in s {
+    let cp = c.to_int()
+    if cp <= 0x7F {
+      out.write_byte(cp.to_byte())
+    } else if cp <= 0x7FF {
+      out.write_byte((0xC0 | (cp >> 6)).to_byte())
+      out.write_byte((0x80 | (cp & 0x3F)).to_byte())
+    } else if cp <= 0xFFFF {
+      out.write_byte((0xE0 | (cp >> 12)).to_byte())
+      out.write_byte((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      out.write_byte((0x80 | (cp & 0x3F)).to_byte())
+    } else {
+      out.write_byte((0xF0 | (cp >> 18)).to_byte())
+      out.write_byte((0x80 | ((cp >> 12) & 0x3F)).to_byte())
+      out.write_byte((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      out.write_byte((0x80 | (cp & 0x3F)).to_byte())
+    }
   }
 }
 
 ///|
 fn BatchByteWriter::to_bytes(self : BatchByteWriter) -> Bytes {
-  Bytes::makei(self.buf.length(), fn(i) { self.buf[i] })
+  self.buf.to_bytes()
 }
 
 ///|
@@ -712,7 +714,7 @@ fn BatchByteReader::read_bytes(
   self.require(len, ctx)
   let start = self.pos
   self.pos += len
-  Bytes::makei(len, fn(i) { self.bytes[start + i] })
+  self.bytes[start:self.pos].to_owned()
 }
 
 ///|
@@ -720,14 +722,27 @@ fn BatchByteReader::read_utf8_str(
   self : BatchByteReader,
   ctx : String,
 ) -> String raise FrameBatchError {
-  let len_u = self.read_u32_le("\{ctx} length")
+  // Length prefix read inline: the "\{ctx} length" context string is only
+  // built on the error path, not for every label/string field.
+  if self.remaining() < 4 {
+    self.require(4, "\{ctx} length")
+  }
+  let p = self.pos
+  let len_u = self.bytes[p].to_uint() |
+    (self.bytes[p + 1].to_uint() << 8) |
+    (self.bytes[p + 2].to_uint() << 16) |
+    (self.bytes[p + 3].to_uint() << 24)
+  self.pos = p + 4
   let len = len_u.reinterpret_as_int()
   if len < 0 {
     raise LimitExceeded("\{ctx} length exceeds Int32 range")
   }
   self.require(len, ctx)
+  if len == 0 {
+    return ""
+  }
   let end = self.pos + len
-  let sb = StringBuilder()
+  let sb = StringBuilder(capacity=len)
   let mut i = self.pos
   while i < end {
     let b0 = self.bytes[i].to_int()
@@ -1205,6 +1220,10 @@ fn convert_ds_store(op : BatchDepthStencilStoreOp) -> StoreOp? {
 }
 
 ///|
+/// One `OP_END` command word, shared by every batch that auto-ends a pass.
+let hgp1_end_word_bytes : Bytes = words_to_le_bytes([OP_END.to_double()])
+
+///|
 fn words_to_le_bytes(words : FixedArray[Double]) -> Bytes {
   let w = BatchByteWriter::new()
   for i = 0; i < words.length(); i = i + 1 {
@@ -1286,7 +1305,6 @@ pub fn[E : GpuExecutor] execute_frame_batch(
     let passes : Map[UInt32, StreamTarget] = Map([])
     let ended_passes : Map[UInt32, Bool] = Map([])
     let cmd_bufs : Map[UInt32, UInt32] = Map([])
-    let end_bytes = words_to_le_bytes([OP_END.to_double()])
     for _idx = 0; _idx < op_count; _idx = _idx + 1 {
       let tag = r.read_u8("op_tag")
       if tag == HGP1_TAG_WRITE_BUFFER {
@@ -1449,7 +1467,14 @@ pub fn[E : GpuExecutor] execute_frame_batch(
         )
         if !ended_passes.get(pass_id).unwrap_or(true) {
           if passes.get(pass_id) is Some(target) {
-            ignore(state.pass_commands(executor, target, None, end_bytes[:]))
+            ignore(
+              state.pass_commands(
+                executor,
+                target,
+                None,
+                hgp1_end_word_bytes[:],
+              ),
+            )
             ended_passes[pass_id] = true
           }
         }

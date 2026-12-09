@@ -23,7 +23,9 @@ fn GpuState::render_pass(
   let record = self.encoder(encoder)
   match record.ops.get(index.reinterpret_as_int()) {
     Some(RenderOp(pass)) if index.reinterpret_as_int() >= 0 => {
-      ensure(!pass.finished, "render pass \{index} already ended")
+      if pass.finished {
+        raise GpuError("render pass \{index} already ended")
+      }
       pass
     }
     Some(_) if index.reinterpret_as_int() >= 0 =>
@@ -41,7 +43,9 @@ fn GpuState::compute_pass(
   let record = self.encoder(encoder)
   match record.ops.get(index.reinterpret_as_int()) {
     Some(ComputeOp(pass)) if index.reinterpret_as_int() >= 0 => {
-      ensure(!pass.finished, "compute pass \{index} already ended")
+      if pass.finished {
+        raise GpuError("compute pass \{index} already ended")
+      }
       pass
     }
     Some(_) if index.reinterpret_as_int() >= 0 =>
@@ -130,21 +134,25 @@ fn GpuState::record_copy(
       let from = self.buffer_with(
         source,
         BUFFER_COPY_SRC,
-        "GPU buffer \{source} was not created with COPY_SRC",
+        "",
+        "was not created with COPY_SRC",
       )
-      ensure(
-        source_offset + size <= from.size,
-        "copyBufferToBuffer source range \{source_offset}+\{size} exceeds its \{from.size} bytes",
-      )
+      if !(source_offset + size <= from.size) {
+        raise GpuError(
+          "copyBufferToBuffer source range \{source_offset}+\{size} exceeds its \{from.size} bytes",
+        )
+      }
       let to = self.buffer_with(
         destination,
         BUFFER_COPY_DST,
-        "GPU buffer \{destination} was not created with COPY_DST",
+        "",
+        "was not created with COPY_DST",
       )
-      ensure(
-        destination_offset + size <= to.size,
-        "copyBufferToBuffer destination range \{destination_offset}+\{size} exceeds its \{to.size} bytes",
-      )
+      if !(destination_offset + size <= to.size) {
+        raise GpuError(
+          "copyBufferToBuffer destination range \{destination_offset}+\{size} exceeds its \{to.size} bytes",
+        )
+      }
     }
     BufferToTexture(
       buffer~,
@@ -158,7 +166,8 @@ fn GpuState::record_copy(
       self.buffer_with(
         buffer,
         BUFFER_COPY_SRC,
-        "copyBufferToTexture: GPU buffer \{buffer} was not created with COPY_SRC",
+        "copyBufferToTexture: ",
+        "was not created with COPY_SRC",
       )
       |> ignore
       self.check_texture_copy(
@@ -191,7 +200,8 @@ fn GpuState::record_copy(
       self.buffer_with(
         buffer,
         BUFFER_COPY_DST,
-        "copyTextureToBuffer: GPU buffer \{buffer} was not created with COPY_DST",
+        "copyTextureToBuffer: ",
+        "was not created with COPY_DST",
       )
       |> ignore
       check_rows_layout(bytes_per_row, height, "copyTextureToBuffer")
@@ -226,20 +236,21 @@ fn GpuState::record_copy(
       let target = self.buffer_with(
         buffer,
         BUFFER_COPY_DST,
-        "clearBuffer: GPU buffer \{buffer} was not created with COPY_DST",
+        "clearBuffer: ",
+        "was not created with COPY_DST",
       )
       let end = match size {
         Some(size) => offset + size
         None => target.size
       }
-      ensure(
-        end <= target.size,
-        "clearBuffer range \{offset}..\{end} exceeds buffer \{buffer} (\{target.size} bytes)",
-      )
-      ensure(
-        offset % 4 == 0,
-        "clearBuffer offset \{offset} must be a multiple of 4",
-      )
+      if !(end <= target.size) {
+        raise GpuError(
+          "clearBuffer range \{offset}..\{end} exceeds buffer \{buffer} (\{target.size} bytes)",
+        )
+      }
+      if !(offset % 4 == 0) {
+        raise GpuError("clearBuffer offset \{offset} must be a multiple of 4")
+      }
     }
   }
   self.encoder(encoder).ops.push(CopyOp(copy))
@@ -260,20 +271,24 @@ fn GpuState::resolve_query_set(
   } = request
   ensure(query_count > 0, "resolveQuerySet needs at least one query")
   let set = self.query_sets.get(query_set)
-  ensure(
-    first_query.to_uint64() + query_count.to_uint64() <= set.count.to_uint64(),
-    "resolveQuerySet range \{first_query}+\{query_count} exceeds query set \{query_set} (\{set.count})",
-  )
+  if !(first_query.to_uint64() + query_count.to_uint64() <=
+    set.count.to_uint64()) {
+    raise GpuError(
+      "resolveQuerySet range \{first_query}+\{query_count} exceeds query set \{query_set} (\{set.count})",
+    )
+  }
   let target = self.buffer_with(
     destination,
     BUFFER_QUERY_RESOLVE,
-    "resolveQuerySet: GPU buffer \{destination} was not created with QUERY_RESOLVE",
+    "resolveQuerySet: ",
+    "was not created with QUERY_RESOLVE",
   )
   let needed = query_count.to_uint64() * 8
-  ensure(
-    destination_offset + needed <= target.size,
-    "resolveQuerySet needs \{needed} bytes at \{destination_offset} of buffer \{destination} (\{target.size} bytes)",
-  )
+  if !(destination_offset + needed <= target.size) {
+    raise GpuError(
+      "resolveQuerySet needs \{needed} bytes at \{destination_offset} of buffer \{destination} (\{target.size} bytes)",
+    )
+  }
   self.encoder(request.encoder).ops.push(ResolveOp(request))
 }
 
@@ -319,10 +334,11 @@ fn GpuState::bundle_push(
     Some(recorded) => recorded
     None => fail("unknown render bundle handle \{bundle}")
   }
-  ensure(
-    recorded.commands.length() < BUNDLE_COMMAND_LIMIT,
-    "render bundle command limit (\{BUNDLE_COMMAND_LIMIT}) reached",
-  )
+  if !(recorded.commands.length() < BUNDLE_COMMAND_LIMIT) {
+    raise GpuError(
+      "render bundle command limit (\{BUNDLE_COMMAND_LIMIT}) reached",
+    )
+  }
   recorded.commands.push(command)
 }
 
@@ -334,10 +350,11 @@ fn indirect_draw_check(
   indexed : Bool,
 ) -> Unit raise GpuError {
   let needed : UInt64 = if indexed { 20 } else { 16 }
-  ensure(
-    offset + needed <= buffer.size,
-    "the indirect draw command needs \{needed} bytes at \{offset} of buffer \{handle} (\{buffer.size} bytes)",
-  )
+  if !(offset + needed <= buffer.size) {
+    raise GpuError(
+      "the indirect draw command needs \{needed} bytes at \{offset} of buffer \{handle} (\{buffer.size} bytes)",
+    )
+  }
 }
 
 ///|
@@ -380,56 +397,64 @@ fn GpuState::apply_render(
       let bound = self.buffer_with(
         buffer,
         BUFFER_VERTEX,
-        "GPU buffer \{buffer} was not created with VERTEX",
+        "",
+        "was not created with VERTEX",
       )
       if size is Some(size) {
-        ensure(
-          offset + size <= bound.size,
-          "vertex buffer \{buffer} slice \{offset}+\{size} exceeds its \{bound.size} bytes",
-        )
+        if !(offset + size <= bound.size) {
+          raise GpuError(
+            "vertex buffer \{buffer} slice \{offset}+\{size} exceeds its \{bound.size} bytes",
+          )
+        }
       }
     }
     SetIndexBuffer(buffer~, format~, offset~, size~) => {
       let bound = self.buffer_with(
         buffer,
         BUFFER_INDEX,
-        "GPU buffer \{buffer} was not created with INDEX",
+        "",
+        "was not created with INDEX",
       )
       let alignment : UInt64 = match format {
         Uint16 => 2
         Uint32 => 4
       }
-      ensure(
-        offset % alignment == 0,
-        "index buffer offset \{offset} is not a multiple of \{alignment}",
-      )
-      if size is Some(size) {
-        ensure(
-          offset + size <= bound.size,
-          "index buffer \{buffer} slice \{offset}+\{size} exceeds its \{bound.size} bytes",
+      if !(offset % alignment == 0) {
+        raise GpuError(
+          "index buffer offset \{offset} is not a multiple of \{alignment}",
         )
+      }
+      if size is Some(size) {
+        if !(offset + size <= bound.size) {
+          raise GpuError(
+            "index buffer \{buffer} slice \{offset}+\{size} exceeds its \{bound.size} bytes",
+          )
+        }
       }
     }
     DrawIndirect(buffer~, offset~, indexed~) => {
       let bound = self.buffer_with(
         buffer,
         BUFFER_INDIRECT,
-        "GPU buffer \{buffer} was not created with INDIRECT",
+        "",
+        "was not created with INDIRECT",
       )
       indirect_draw_check(bound, buffer, offset, indexed)
     }
     SetViewport(width~, height~, min_depth~, max_depth~, ..) => {
-      ensure(
-        width >= 0.0 && height >= 0.0,
-        "a viewport cannot have a negative size (\{width}x\{height})",
-      )
-      ensure(
-        min_depth >= 0.0 &&
+      if !(width >= 0.0 && height >= 0.0) {
+        raise GpuError(
+          "a viewport cannot have a negative size (\{width}x\{height})",
+        )
+      }
+      if !(min_depth >= 0.0 &&
         min_depth <= 1.0 &&
         max_depth >= 0.0 &&
-        max_depth <= 1.0,
-        "viewport depth bounds \{min_depth}..\{max_depth} must be within 0..1",
-      )
+        max_depth <= 1.0) {
+        raise GpuError(
+          "viewport depth bounds \{min_depth}..\{max_depth} must be within 0..1",
+        )
+      }
     }
     ExecuteBundles(bundles) =>
       for bundle in bundles {
@@ -442,10 +467,11 @@ fn GpuState::apply_render(
         fail("beginOcclusionQuery needs occlusionQuerySet on the render pass")
       }
       let count = self.query_sets.get(handle).count
-      ensure(
-        index < count,
-        "occlusion query \{index} is outside query set \{handle} (\{count} queries)",
-      )
+      if !(index < count) {
+        raise GpuError(
+          "occlusion query \{index} is outside query set \{handle} (\{count} queries)",
+        )
+      }
     }
     EndOcclusionQuery =>
       ensure(
@@ -480,19 +506,22 @@ fn[E : GpuExecutor] GpuState::apply_compute(
       let bound = self.buffer_with(
         buffer,
         BUFFER_INDIRECT,
-        "GPU buffer \{buffer} was not created with INDIRECT",
+        "",
+        "was not created with INDIRECT",
       )
-      ensure(
-        offset + 12 <= bound.size,
-        "the indirect dispatch needs 12 bytes at \{offset} of buffer \{buffer} (\{bound.size} bytes)",
-      )
+      if !(offset + 12 <= bound.size) {
+        raise GpuError(
+          "the indirect dispatch needs 12 bytes at \{offset} of buffer \{buffer} (\{bound.size} bytes)",
+        )
+      }
     }
     DispatchWorkgroups(x~, y~, z~) => {
       let max = self.limits(executor).max_compute_workgroups_per_dimension
-      ensure(
-        x <= max && y <= max && z <= max,
-        "dispatchWorkgroups(\{x}, \{y}, \{z}) exceeds the device limit (\{max} per dimension)",
-      )
+      if !(x <= max && y <= max && z <= max) {
+        raise GpuError(
+          "dispatchWorkgroups(\{x}, \{y}, \{z}) exceeds the device limit (\{max} per dimension)",
+        )
+      }
       ensure(
         x > 0 && y > 0 && z > 0,
         "dispatchWorkgroups needs at least one workgroup on every axis",
@@ -519,24 +548,17 @@ fn GpuState::apply_bundle(
     SetPipeline(pipeline) => self.pipelines.get(pipeline) |> ignore
     SetBindGroup(group~, ..) => self.bind_groups.get(group) |> ignore
     SetVertexBuffer(buffer~, ..) =>
-      self.buffer_with(
-        buffer,
-        BUFFER_VERTEX,
-        "GPU buffer \{buffer} was not created with VERTEX",
-      )
+      self.buffer_with(buffer, BUFFER_VERTEX, "", "was not created with VERTEX")
       |> ignore
     SetIndexBuffer(buffer~, ..) =>
-      self.buffer_with(
-        buffer,
-        BUFFER_INDEX,
-        "GPU buffer \{buffer} was not created with INDEX",
-      )
+      self.buffer_with(buffer, BUFFER_INDEX, "", "was not created with INDEX")
       |> ignore
     DrawIndirect(buffer~, offset~, indexed~) => {
       let bound = self.buffer_with(
         buffer,
         BUFFER_INDIRECT,
-        "GPU buffer \{buffer} was not created with INDIRECT",
+        "",
+        "was not created with INDIRECT",
       )
       indirect_draw_check(bound, buffer, offset, indexed)
     }
@@ -565,7 +587,9 @@ fn[E : GpuExecutor] GpuState::pass_commands(
   let mut ended = false
   let mut index = 0
   while reader.next_command(target) is Some((code, decoded)) {
-    ensure(!ended, "command \{index} follows the end of the stream")
+    if ended {
+      raise GpuError("command \{index} follows the end of the stream")
+    }
     let command = match decoded {
       Ok(command) => command
       Err(error) => raise command_error(index, code, error)
@@ -852,10 +876,12 @@ fn GpuState::submit(
   self : GpuState,
   command_buffers : Array[UInt32],
 ) -> Unit raise GpuError {
-  ensure(
-    self.deferred.length() + command_buffers.length() <= DEFERRED_BUFFER_LIMIT,
-    "deferred GPU command buffer limit (\{DEFERRED_BUFFER_LIMIT}) reached",
-  )
+  if !(self.deferred.length() + command_buffers.length() <=
+    DEFERRED_BUFFER_LIMIT) {
+    raise GpuError(
+      "deferred GPU command buffer limit (\{DEFERRED_BUFFER_LIMIT}) reached",
+    )
+  }
   for handle in command_buffers {
     self.command_buffers.remove(handle) |> ignore
     self.deferred.push(handle)

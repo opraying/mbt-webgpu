@@ -6,6 +6,10 @@ import {
   "moonbitlang/core/encoding/utf8",
 }
 
+import {
+  "moonbitlang/core/bench",
+} for "wbtest"
+
 supported_targets = "native+js"
 
 warnings = "-implicit_impl_as_method"

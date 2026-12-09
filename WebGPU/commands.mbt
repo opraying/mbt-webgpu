@@ -221,10 +221,9 @@ pub fn CommandReader::new(
   bytes : BytesView,
   markers~ : Array[String]? = None,
 ) -> CommandReader raise GpuError {
-  ensure(
-    bytes.length() % 8 == 0,
-    "command stream is \{bytes.length()} bytes, not whole f64s",
-  )
+  if !(bytes.length() % 8 == 0) {
+    raise GpuError("command stream is \{bytes.length()} bytes, not whole f64s")
+  }
   { bytes, at: 0, markers, }
 }
 
@@ -339,11 +338,10 @@ fn CommandReader::u32_list(
   what : String,
 ) -> Array[UInt32] raise GpuError {
   let count = self.u32(what)
-  ensure(
-    count.reinterpret_as_int() >= 0 &&
-    count.reinterpret_as_int() <= self.remaining(),
-    "\{what} has \{count} entries but the stream ends first",
-  )
+  if !(count.reinterpret_as_int() >= 0 &&
+    count.reinterpret_as_int() <= self.remaining()) {
+    raise GpuError("\{what} has \{count} entries but the stream ends first")
+  }
   let out = []
   for _ in 0..<count.reinterpret_as_int() {
     match whole(self.value(what)) {
@@ -389,16 +387,6 @@ fn decode_one(
   target : StreamTarget,
   code : UInt32,
 ) -> PassCommand raise GpuError {
-  let render_or_bundle = fn() raise GpuError {
-    if target is (Compute(..) | Encoder(_)) {
-      raise target.refuses(code)
-    }
-  }
-  let render_only = fn() raise GpuError {
-    if !(target is Render(..)) {
-      raise target.refuses(code)
-    }
-  }
   match code {
     OP_SET_PIPELINE => {
       let pipeline = r.u32("pipeline")
@@ -421,7 +409,9 @@ fn decode_one(
       let buffer = r.u32("buffer")
       let offset = r.u64_or(0)
       let size = r.optional_u64()
-      render_or_bundle()
+      if target is (Compute(..) | Encoder(_)) {
+        raise target.refuses(code)
+      }
       SetVertexBuffer(slot~, buffer~, offset~, size~)
     }
     OP_SET_INDEX_BUFFER => {
@@ -436,7 +426,9 @@ fn decode_one(
       }
       let offset = r.u64_or(0)
       let size = r.optional_u64()
-      render_or_bundle()
+      if target is (Compute(..) | Encoder(_)) {
+        raise target.refuses(code)
+      }
       SetIndexBuffer(buffer~, format~, offset~, size~)
     }
     OP_DRAW => {
@@ -444,7 +436,9 @@ fn decode_one(
       let instance_count = r.u32_or(1)
       let first_vertex = r.u32_or(0)
       let first_instance = r.u32_or(0)
-      render_or_bundle()
+      if target is (Compute(..) | Encoder(_)) {
+        raise target.refuses(code)
+      }
       Draw(vertex_count~, instance_count~, first_vertex~, first_instance~)
     }
     OP_DRAW_INDEXED => {
@@ -453,7 +447,9 @@ fn decode_one(
       let first_index = r.u32_or(0)
       let base_vertex = r.i32_or(0)
       let first_instance = r.u32_or(0)
-      render_or_bundle()
+      if target is (Compute(..) | Encoder(_)) {
+        raise target.refuses(code)
+      }
       DrawIndexed(
         index_count~,
         instance_count~,
@@ -466,7 +462,9 @@ fn decode_one(
       let buffer = r.u32("buffer")
       let offset = r.u64_or(0)
       let indexed = r.value("indexed") != 0.0
-      render_or_bundle()
+      if target is (Compute(..) | Encoder(_)) {
+        raise target.refuses(code)
+      }
       DrawIndirect(buffer~, offset~, indexed~)
     }
     OP_SET_VIEWPORT => {
@@ -476,7 +474,9 @@ fn decode_one(
       let height = r.f32("height")
       let min_depth = r.f32("minDepth")
       let max_depth = r.f32("maxDepth")
-      render_only()
+      if !(target is Render(..)) {
+        raise target.refuses(code)
+      }
       SetViewport(x~, y~, width~, height~, min_depth~, max_depth~)
     }
     OP_SET_SCISSOR => {
@@ -484,7 +484,9 @@ fn decode_one(
       let y = r.u32("y")
       let width = r.u32("width")
       let height = r.u32("height")
-      render_only()
+      if !(target is Render(..)) {
+        raise target.refuses(code)
+      }
       SetScissorRect(x~, y~, width~, height~)
     }
     OP_SET_BLEND_CONSTANT => {
@@ -492,17 +494,23 @@ fn decode_one(
       let green = r.f64_or(0.0)
       let blue = r.f64_or(0.0)
       let alpha = r.f64_or(0.0)
-      render_only()
+      if !(target is Render(..)) {
+        raise target.refuses(code)
+      }
       SetBlendConstant({ r: red, g: green, b: blue, a: alpha, })
     }
     OP_SET_STENCIL_REFERENCE => {
       let reference = r.u32("reference")
-      render_only()
+      if !(target is Render(..)) {
+        raise target.refuses(code)
+      }
       SetStencilReference(reference)
     }
     OP_EXECUTE_BUNDLES => {
       let bundles = r.u32_list("bundles")
-      render_only()
+      if !(target is Render(..)) {
+        raise target.refuses(code)
+      }
       ExecuteBundles(bundles)
     }
     OP_DISPATCH => {
@@ -573,7 +581,9 @@ pub fn decode_pass_commands(
   let mut ended = false
   let mut index = 0
   while reader.next_command(target) is Some((code, decoded)) {
-    ensure(!ended, "command \{index} follows the end of the stream")
+    if ended {
+      raise GpuError("command \{index} follows the end of the stream")
+    }
     match decoded {
       Ok(command) => {
         if command is End {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Allocation-free validation on the command hot paths (`WebGPU`)**: `ensure(cond, "…\{x}…")` checks in `commands.mbt` / `state*.mbt` built their interpolated error strings on every call (per pass command, per bind, per write). They now only format on failure; `GpuState::buffer_with` takes a static prefix/suffix instead of a pre-built message; `decode_one` no longer allocates two target-check closures per command. Error texts are unchanged.
+- **HGP1 frame-batch codec (`WebGPU`)**: `BatchByteWriter` is backed by `@buffer.Buffer` (bulk LE writes, UTF-8 written in place, one memcpy in `to_bytes`) instead of per-byte `Array[Byte]` pushes + `Bytes::makei`; `read_utf8_str` no longer formats its context string per call and short-circuits empty labels; `read_bytes` slices with `to_owned`; the auto-`End` word is a shared constant.
+- Bench (`moon bench -p opraying/webgpu/WebGPU`, FakeExecutor): HGP1 encode 1024 ops 498 µs → 38 µs; `passCommands` 4000 commands 1.78 ms → 351 µs; `decode_pass_commands` 4000 commands 751 µs → 288 µs.
+
 ## 0.6.2
 
 - **Per-frame swapchain view purge (`WebGPU`, `WebGPUNative`, `WebGPUBrowser`)**:

@@ -41,16 +41,20 @@ fn GpuState::check_texture_copy(
   height : UInt32,
 ) -> Unit raise GpuError {
   let (w, h, texture_usage, _) = self.texture_info(handle)
-  ensure(
-    (texture_usage & usage) == usage,
-    "\{what}: GPU texture \{handle} was not created with \{texture_usage_name(usage)}",
-  )
-  ensure(width > 0 && height > 0, "\{what}: copy size must be nonzero")
-  ensure(
-    origin.0.to_uint64() + width.to_uint64() <= w.to_uint64() &&
-    origin.1.to_uint64() + height.to_uint64() <= h.to_uint64(),
-    "\{what}: \{width}x\{height} at (\{origin.0}, \{origin.1}) exceeds texture \{handle} (\{w}, \{h})",
-  )
+  if !((texture_usage & usage) == usage) {
+    raise GpuError(
+      "\{what}: GPU texture \{handle} was not created with \{texture_usage_name(usage)}",
+    )
+  }
+  if !(width > 0 && height > 0) {
+    raise GpuError("\{what}: copy size must be nonzero")
+  }
+  if !(origin.0.to_uint64() + width.to_uint64() <= w.to_uint64() &&
+    origin.1.to_uint64() + height.to_uint64() <= h.to_uint64()) {
+    raise GpuError(
+      "\{what}: \{width}x\{height} at (\{origin.0}, \{origin.1}) exceeds texture \{handle} (\{w}, \{h})",
+    )
+  }
 }
 
 ///|
@@ -62,12 +66,15 @@ fn check_rows_layout(
 ) -> Unit raise GpuError {
   match bytes_per_row {
     None =>
-      ensure(height == 1, "\{what}: a \{height}-row copy needs bytesPerRow")
+      if !(height == 1) {
+        raise GpuError("\{what}: a \{height}-row copy needs bytesPerRow")
+      }
     Some(bytes) =>
-      ensure(
-        bytes % 256 == 0,
-        "\{what}: bytesPerRow \{bytes} must be a multiple of 256",
-      )
+      if !(bytes % 256 == 0) {
+        raise GpuError(
+          "\{what}: bytesPerRow \{bytes} must be a multiple of 256",
+        )
+      }
   }
 }
 
@@ -99,12 +106,13 @@ fn[E : GpuExecutor] GpuState::create_texture(
     D2 => at_least_one(limits.max_texture_array_layers)
     _ => max_edge
   }
-  ensure(
-    request.width <= max_edge &&
+  if !(request.width <= max_edge &&
     request.height <= max_edge &&
-    depth <= max_depth,
-    "GPU texture \{request.width}x\{request.height}x\{depth} exceeds the device limit (\{max_edge})",
-  )
+    depth <= max_depth) {
+    raise GpuError(
+      "GPU texture \{request.width}x\{request.height}x\{depth} exceeds the device limit (\{max_edge})",
+    )
+  }
   let usage = request.usage & TEXTURE_KNOWN_BITS
   ensure(usage != 0, "GPU texture needs at least one usage flag")
   let desc = {
@@ -139,10 +147,11 @@ fn[E : GpuExecutor] GpuState::texture_view(
     return existing
   }
   if descriptor is Some({ format: Some(format), .. }) {
-    ensure(
-      format == entry.format || entry.view_formats.contains(format),
-      "texture view format \{format.name()} was not listed in the texture's viewFormats",
-    )
+    if !(format == entry.format || entry.view_formats.contains(format)) {
+      raise GpuError(
+        "texture view format \{format.name()} was not listed in the texture's viewFormats",
+      )
+    }
   }
   let view = self.views.insert({ texture_format: entry.format, })
   errdefer self.views.discard(view)
@@ -177,16 +186,17 @@ fn[E : GpuExecutor] GpuState::write_texture(
 ) -> Unit raise GpuError {
   let texture = request.texture
   let entry = self.textures.get(texture)
-  ensure(
-    (entry.usage & TEXTURE_COPY_DST) != 0,
-    "GPU texture \{texture} was not created with COPY_DST",
-  )
-  ensure(
-    request.x.to_uint64() + request.width.to_uint64() <= entry.width.to_uint64() &&
+  if !((entry.usage & TEXTURE_COPY_DST) != 0) {
+    raise GpuError("GPU texture \{texture} was not created with COPY_DST")
+  }
+  if !(request.x.to_uint64() + request.width.to_uint64() <=
+    entry.width.to_uint64() &&
     request.y.to_uint64() + request.height.to_uint64() <=
-    entry.height.to_uint64(),
-    "writeTexture \{request.width}x\{request.height} at (\{request.x}, \{request.y}) exceeds texture \{texture} (\{entry.width}, \{entry.height})",
-  )
+    entry.height.to_uint64()) {
+    raise GpuError(
+      "writeTexture \{request.width}x\{request.height} at (\{request.x}, \{request.y}) exceeds texture \{texture} (\{entry.width}, \{entry.height})",
+    )
+  }
   let layers = if request.depth_or_array_layers == 0U {
     1UL
   } else {
@@ -195,10 +205,11 @@ fn[E : GpuExecutor] GpuState::write_texture(
   let needed = request.bytes_per_row.to_uint64() *
     request.height.to_uint64() *
     layers
-  ensure(
-    data.length().to_uint64() >= needed,
-    "writeTexture needs \{needed} bytes for \{request.bytes_per_row} bytes/row, got \{data.length()}",
-  )
+  if !(data.length().to_uint64() >= needed) {
+    raise GpuError(
+      "writeTexture needs \{needed} bytes for \{request.bytes_per_row} bytes/row, got \{data.length()}",
+    )
+  }
   executor.write_texture(request, data)
 }
 
@@ -213,10 +224,11 @@ fn[E : GpuExecutor] GpuState::create_buffer(
   let size = request.size
   ensure(size > 0, "GPU buffer size must be nonzero")
   let max = self.limits(executor).max_buffer_size
-  ensure(
-    size <= max,
-    "GPU buffer of \{size} bytes exceeds the device limit (\{max})",
-  )
+  if !(size <= max) {
+    raise GpuError(
+      "GPU buffer of \{size} bytes exceeds the device limit (\{max})",
+    )
+  }
   let mut usage = request.usage & BUFFER_KNOWN_BITS
   ensure(usage != 0, "GPU buffer needs at least one usage flag")
   ensure(
@@ -242,14 +254,20 @@ fn[E : GpuExecutor] GpuState::create_buffer(
 }
 
 ///|
+/// The error text (`{prefix}GPU buffer {handle} {suffix}`) is only built on
+/// failure, so the success path (every vertex/index/indirect bind, copy and
+/// write) allocates nothing.
 fn GpuState::buffer_with(
   self : GpuState,
   handle : UInt32,
   usage : UInt32,
-  message : String,
+  prefix : String,
+  suffix : String,
 ) -> BufferRecord raise GpuError {
   let buffer = self.buffers.get(handle)
-  ensure((buffer.usage & usage) != 0, message)
+  if (buffer.usage & usage) == 0 {
+    raise GpuError("\{prefix}GPU buffer \{handle} \{suffix}")
+  }
   buffer
 }
 
@@ -264,13 +282,15 @@ fn[E : GpuExecutor] GpuState::write_buffer(
   let buffer = self.buffer_with(
     handle,
     BUFFER_COPY_DST,
-    "GPU buffer \{handle} was not created with COPY_DST",
+    "",
+    "was not created with COPY_DST",
   )
   let length = data.length().to_uint64()
-  ensure(
-    offset + length <= buffer.size,
-    "writeBuffer of \{length} bytes at \{offset} exceeds buffer \{handle} (\{buffer.size} bytes)",
-  )
+  if !(offset + length <= buffer.size) {
+    raise GpuError(
+      "writeBuffer of \{length} bytes at \{offset} exceeds buffer \{handle} (\{buffer.size} bytes)",
+    )
+  }
   executor.write_buffer(handle, offset, data)
 }
 
@@ -283,25 +303,24 @@ fn[E : GpuExecutor] GpuState::write_buffers(
   bytes : BytesView,
 ) -> UInt64 raise GpuError {
   let word = fn(at : UInt64) -> Double raise GpuError {
-    ensure(
-      at + 8 <= bytes.length().to_uint64(),
-      "writeBuffers is truncated at byte \{at}",
-    )
+    if !(at + 8 <= bytes.length().to_uint64()) {
+      raise GpuError("writeBuffers is truncated at byte \{at}")
+    }
     read_f64_le(bytes, at.to_int())
   }
   let whole_word = fn(value : Double, what : String) -> UInt64 raise GpuError {
-    ensure(
-      value >= 0.0 && value == value.floor(),
-      "writeBuffers \{what} must be a non-negative whole number",
-    )
+    if !(value >= 0.0 && value == value.floor()) {
+      raise GpuError("writeBuffers \{what} must be a non-negative whole number")
+    }
     value.to_uint64()
   }
   let count = whole_word(word(0), "count")
   let payload = 8UL + count * 32UL
-  ensure(
-    count <= 0x7ffffff && bytes.length().to_uint64() >= payload,
-    "writeBuffers header needs \{payload} bytes, got \{bytes.length()}",
-  )
+  if !(count <= 0x7ffffff && bytes.length().to_uint64() >= payload) {
+    raise GpuError(
+      "writeBuffers header needs \{payload} bytes, got \{bytes.length()}",
+    )
+  }
   let mut written = 0UL
   for index in 0UL..<count {
     let at = 8UL + index * 32UL
@@ -310,10 +329,9 @@ fn[E : GpuExecutor] GpuState::write_buffers(
     let size = whole_word(word(at + 16), "size")
     let from = whole_word(word(at + 24), "byte offset")
     let end = from + size
-    ensure(
-      end <= bytes.length().to_uint64(),
-      "writeBuffers entry \{index} reads past the payload",
-    )
+    if !(end <= bytes.length().to_uint64()) {
+      raise GpuError("writeBuffers entry \{index} reads past the payload")
+    }
     self.write_buffer(
       executor,
       handle,
@@ -347,12 +365,14 @@ fn[E : GpuExecutor] GpuState::read_buffer(
   let buffer = self.buffer_with(
     handle,
     BUFFER_COPY_SRC,
-    "GPU buffer \{handle} was not created with COPY_SRC",
+    "",
+    "was not created with COPY_SRC",
   )
-  ensure(
-    offset + size <= buffer.size,
-    "readBuffer range \{offset}+\{size} exceeds buffer \{handle} (\{buffer.size} bytes)",
-  )
+  if !(offset + size <= buffer.size) {
+    raise GpuError(
+      "readBuffer range \{offset}+\{size} exceeds buffer \{handle} (\{buffer.size} bytes)",
+    )
+  }
   let staged = executor.read_buffer(handle, aligned_offset, padded)
   slice_staged(staged, lead, size)
 }
@@ -364,10 +384,11 @@ fn slice_staged(
   size : UInt64,
 ) -> Bytes raise GpuError {
   let end = lead + size
-  ensure(
-    end <= staged.length().to_uint64(),
-    "the backend returned \{staged.length()} bytes for a \{end}-byte range",
-  )
+  if !(end <= staged.length().to_uint64()) {
+    raise GpuError(
+      "the backend returned \{staged.length()} bytes for a \{end}-byte range",
+    )
+  }
   if lead == 0UL && end == staged.length().to_uint64() {
     return staged
   }
@@ -390,12 +411,14 @@ fn[E : GpuExecutor] GpuState::map_read_begin(
   let buffer = self.buffer_with(
     handle,
     BUFFER_COPY_SRC,
-    "GPU buffer \{handle} cannot be mapped for reading",
+    "",
+    "cannot be mapped for reading",
   )
-  ensure(
-    aligned_offset + padded <= buffer.size,
-    "mapAsync range \{offset}+\{size} exceeds buffer \{handle} (\{buffer.size} bytes)",
-  )
+  if !(aligned_offset + padded <= buffer.size) {
+    raise GpuError(
+      "mapAsync range \{offset}+\{size} exceeds buffer \{handle} (\{buffer.size} bytes)",
+    )
+  }
   let id = self.pending_maps.insert({ lead, size, })
   errdefer self.pending_maps.discard(id)
   executor.map_read_begin(id, handle, aligned_offset, padded)
@@ -489,10 +512,11 @@ fn[E : GpuExecutor] GpuState::create_bind_group(
     match entry.resource {
       Buffer(buffer~, offset~, ..) => {
         self.buffers.get(buffer) |> ignore
-        ensure(
-          offset % 4 == 0,
-          "bind group buffer offset \{offset} must be a multiple of 4",
-        )
+        if !(offset % 4 == 0) {
+          raise GpuError(
+            "bind group buffer offset \{offset} must be a multiple of 4",
+          )
+        }
       }
       TextureView(view) | StorageTextureView(view) =>
         self.views.get(view) |> ignore
