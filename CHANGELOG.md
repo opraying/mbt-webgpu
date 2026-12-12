@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.6] - 2026-12-12
+
+_Milestone m0: unpublished._
+
 ## 0.6.6
 
 - **WinUI 3 `SwapChainPanel` surfaces (`WebGPU`, `WebGPUNative`)**: new `GpuSurfaceSource::WindowsSwapChainPanel(UInt64)` (an `ISwapChainPanelNative*`) maps to wgpu-native's `WGPUSurfaceSourceSwapChainPanel` chain, so a `GpuSurfaceHost` can present WebGPU (DX12) frames straight into a XAML `SwapChainPanel`.
@@ -107,3 +111,4 @@
 - `WebGPUNative`: `WgpuExecutor` and `WgpuRuntime` over Metal / Vulkan / Direct3D 12 with real GPU compute and render readback tests.
 - `WebGPUBrowser`: `WebGpuExecutor` over browser `navigator.gpu` (`opraying/js/WebGPU`).
 - Cross-OS `prebuild.mbtx` hook and full SDK packaging / consumer verification suite.
+
