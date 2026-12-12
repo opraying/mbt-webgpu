@@ -11,10 +11,6 @@ supported_targets = "native"
 warnings = "-implicit_impl_as_method"
 
 options(
-  link: {
-    "native": {
-      "stub-cc-flags": "${build.WGPU_NATIVE_STUB_CC_FLAGS}",
-    },
-  },
+  link: { "native": { "stub-cc-flags": "${build.WGPU_NATIVE_STUB_CC_FLAGS}" } },
   "native-stub": [ "glue.gen.c", "fast_ffi.c" ],
 )
