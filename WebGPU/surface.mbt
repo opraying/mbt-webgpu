@@ -9,6 +9,7 @@ pub(all) enum GpuSurfaceSource {
   WindowsHwnd(UInt64, UInt64) // HINSTANCE, HWND
   WaylandSurface(UInt64, UInt64) // wl_display*, wl_surface*
   XlibWindow(UInt64, UInt64) // Display*, Window
+  WindowsSwapChainPanel(UInt64) // ISwapChainPanelNative* (WinUI 3, DX12)
   Readback // host takes RGBA8 premultiplied pixels
   WebCanvas // browser owns WebGPU
 }

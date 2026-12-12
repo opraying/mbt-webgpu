@@ -5,7 +5,7 @@
 
 name = "opraying/webgpu"
 
-version = "0.6.5"
+version = "0.6.6"
 
 repository = "https://github.com/opraying/mbt-webgpu"
 

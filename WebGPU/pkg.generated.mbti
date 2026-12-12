@@ -1129,6 +1129,7 @@ pub(all) enum GpuSurfaceSource {
   WindowsHwnd(UInt64, UInt64)
   WaylandSurface(UInt64, UInt64)
   XlibWindow(UInt64, UInt64)
+  WindowsSwapChainPanel(UInt64)
   Readback
   WebCanvas
 }

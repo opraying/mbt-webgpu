@@ -75,6 +75,12 @@ fn create_surface_on_instance(
           @webgpu.SurfaceSourceXlibWindow::new(display~, window~),
         ),
       )
+    WindowsSwapChainPanel(panel_native) =>
+      Some(
+        SurfaceSourceSwapChainPanel(
+          @webgpu.SurfaceSourceSwapChainPanel::new(panel_native~),
+        ),
+      )
     Readback | WebCanvas => None
   }
   match chained {
