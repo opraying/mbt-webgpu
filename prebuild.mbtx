@@ -269,8 +269,8 @@ fn resolve_vendor_root(root : String, resolved : String) -> String? {
 }
 
 ///|
-fn stage_headers(dst_root : String, inc_dir : String) -> Unit {
-  let active_inc = dst_root + "/_build/wgpu-include/webgpu"
+fn stage_headers(stage_base : String, inc_dir : String) -> Unit {
+  let active_inc = stage_base + "/include/webgpu"
   mkdir_p(active_inc)
   for hdr in ["webgpu.h", "wgpu.h"] {
     let src_hdr = inc_dir + "/webgpu/" + hdr
@@ -510,10 +510,12 @@ fn main {
   let inc_dir = vendor_root + "/include"
   let lib_dir = vendor_root + "/lib"
 
-  stage_headers(root, inc_dir)
-  if start != root {
-    stage_headers(start, inc_dir)
+  let stage_base = match @env.get_env_var("MOON_BUILD_DIR") {
+    Some(dir) if dir.trim().length() > 0 =>
+      dir.trim().to_owned() + "/wgpu-include"
+    _ => root + "/_build/wgpu-include"
   }
+  stage_headers(stage_base, inc_dir)
 
   let moon_cc = @env.get_env_var("MOON_CC")
     .unwrap_or("")
@@ -524,9 +526,9 @@ fn main {
     moon_cc.has_suffix("cl") ||
     moon_cc.has_suffix("cl.exe")
   let stub_flags = if is_msvc {
-    "/I" + quote_if_ws(inc_dir)
+    "/I" + quote_if_ws(stage_base) + " /I" + quote_if_ws(vendor_root)
   } else {
-    "-I" + quote_if_ws(inc_dir)
+    "-I" + quote_if_ws(stage_base) + " -I" + quote_if_ws(vendor_root)
   }
   let link_flags = build_link_flags(resolved, lib_dir)
   let link_configs : Array[Json] = if link_flags != "" {
