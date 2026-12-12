@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.7] - 2026-12-12
+
+_Changes since `ee75a60a00ed3909ac84f5f3068dd90001974e74`_
+
+### Bug Fixes
+
+- fix(package): ship only packages and standard docs (#4) (`fa383ea`)
+
 ## [0.6.6] - 2026-12-12
 
 _Milestone m0: unpublished._
@@ -111,4 +119,5 @@ _Milestone m0: unpublished._
 - `WebGPUNative`: `WgpuExecutor` and `WgpuRuntime` over Metal / Vulkan / Direct3D 12 with real GPU compute and render readback tests.
 - `WebGPUBrowser`: `WebGpuExecutor` over browser `navigator.gpu` (`opraying/js/WebGPU`).
 - Cross-OS `prebuild.mbtx` hook and full SDK packaging / consumer verification suite.
+
 

@@ -5,7 +5,7 @@
 
 name = "opraying/webgpu"
 
-version = "0.6.6"
+version = "0.6.7"
 
 repository = "https://github.com/opraying/mbt-webgpu"
 
@@ -22,7 +22,7 @@ supported_targets = "native+js"
 description = "Cross-target WebGPU for MoonBit (native wgpu-native + browser navigator.gpu): backend-independent IR, typed W3C-style API, C FFI bindings, and native/JS executors"
 
 import {
-  "opraying/js@0.2.2",
+  "opraying/js@0.2.3",
 }
 
 options(
