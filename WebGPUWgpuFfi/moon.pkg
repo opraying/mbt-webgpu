@@ -6,6 +6,8 @@ import {
   "moonbitlang/core/float",
 }
 
+pkgtype(kind: "library")
+
 supported_targets = "native"
 
 warnings = "-implicit_impl_as_method"
