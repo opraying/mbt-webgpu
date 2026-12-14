@@ -89,6 +89,8 @@ pub const HGP1_TAG_WRITE_BUFFER : Byte = b'\x01'
 
 pub const HGP1_VERSION : UInt32 = 1
 
+pub const NATIVE_HANDLE_BASE : UInt32 = 0x40000000
+
 pub const OP_BEGIN_OCCLUSION_QUERY : UInt32 = 19
 
 pub const OP_DISPATCH : UInt32 = 13
@@ -216,6 +218,8 @@ pub fn f32_array_to_bytes(ArrayView[Float]) -> Bytes
 pub let gpu_ops : Array[String]
 
 pub fn i32_array_to_bytes(ArrayView[Int32]) -> Bytes
+
+pub fn is_region_handle(UInt32) -> Bool
 
 pub fn limits_json(GpuLimits) -> @json.Json
 
@@ -848,8 +852,6 @@ pub fn GpuContext::take_uncaptured_errors(Self) -> Array[GpuErrorReport]
 
 pub struct GpuDevice {
   executor : &GpuExecutor
-  mut next_handle : UInt32
-  mut next_region : UInt32
   mut submit_serial : UInt64
 }
 pub fn GpuDevice::adapter_info(Self) -> AdapterInfo

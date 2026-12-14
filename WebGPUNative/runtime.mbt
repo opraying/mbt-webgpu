@@ -111,6 +111,18 @@ pub fn WgpuRuntime::end_frame(self : WgpuRuntime) -> Unit {
 }
 
 ///|
+/// Present one surface region now and drop its frame views; the other
+/// regions wait for `end_frame`. For a renderer that shares the device with
+/// a guest (`GpuCanvasContext::region_handle`): presenting its own view must
+/// not present or invalidate the guest's half-drawn frame.
+pub fn WgpuRuntime::present_region(self : WgpuRuntime, region : UInt32) -> Unit {
+  if self.executor.released {
+    return
+  }
+  self.executor.present_region(region)
+}
+
+///|
 /// How each node region reaches its view, ascending by handle, as
 /// `<handle>:node=<id>:<w>x<h>:<path>`: `direct` draws into the acquired
 /// surface texture, `copy` renders offscreen and `end_frame` copies it in,

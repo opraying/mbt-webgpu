@@ -569,13 +569,13 @@ fn WgpuExecutor::read_rows(
 }
 
 ///|
-/// The texture a copy names: a guest texture, or a region's (>= REGION_HANDLE_BASE).
+/// The texture a copy names: a texture, or a region's (`@gpu.is_region_handle`).
 fn WgpuExecutor::copy_texture(
   self : WgpuExecutor,
   handle : UInt32,
   destination : Bool,
 ) -> @webgpu.Texture raise @gpu.GpuError {
-  if handle < @gpu.REGION_HANDLE_BASE {
+  if !@gpu.is_region_handle(handle) {
     return lookup(self.textures, handle, "texture").0
   }
   let slot = lookup(self.regions, handle, "region")

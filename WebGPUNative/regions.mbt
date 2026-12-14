@@ -999,6 +999,30 @@ pub fn WgpuExecutor::present_frame(self : WgpuExecutor) -> Unit {
 }
 
 ///|
+/// `WgpuRuntime::present_region`: `present_frame` for one region.
+fn WgpuExecutor::present_region(self : WgpuExecutor, region : UInt32) -> Unit {
+  guard self.regions.get(region) is Some(slot) else { return }
+  self.present_region_slot(region, slot)
+  let mine = []
+  let rest = []
+  for view in self.frame_view_handles {
+    if self.view_regions.get(view) is Some(r) && r == region {
+      mine.push(view)
+    } else {
+      rest.push(view)
+    }
+  }
+  if !mine.is_empty() {
+    for view in mine {
+      @gpu.GpuExecutor::release_view(self, view)
+    }
+    self.frame_view_handles.clear()
+    self.frame_view_handles.push_iter(rest.iter())
+  }
+  let _ = self.device.poll_fast(false)
+}
+
+///|
 fn WgpuExecutor::present_region_slot(
   self : WgpuExecutor,
   region : UInt32,

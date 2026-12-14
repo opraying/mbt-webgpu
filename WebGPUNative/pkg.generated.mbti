@@ -26,6 +26,7 @@ pub fn WgpuRuntime::end_frame(Self) -> Unit
 pub fn WgpuRuntime::executor(Self) -> WgpuExecutor
 pub fn WgpuRuntime::headless(backend? : String) -> Self raise
 pub fn[H : @WebGPU.GpuSurfaceHost] WgpuRuntime::new(H, backend? : String) -> Self raise
+pub fn WgpuRuntime::present_region(Self, UInt32) -> Unit
 pub fn WgpuRuntime::region_paths(Self) -> Array[String]
 pub fn WgpuRuntime::set_density(Self, UInt32) -> Unit
 

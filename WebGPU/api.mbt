@@ -146,33 +146,35 @@ pub fn GpuContext::present_frame(self : GpuContext) -> Unit {
 /// High-level typed WebGPU device over `&GpuExecutor`.
 pub struct GpuDevice {
   executor : &GpuExecutor
-  mut next_handle : UInt32
-  mut next_region : UInt32
   mut submit_serial : UInt64
 }
 
 ///|
+/// Object and region handles of every `GpuDevice` come from process-wide
+/// counters: two devices over one executor (`WgpuRuntime::context` hands
+/// out a new one per call) never name each other's objects.
+let native_next_handle : Ref[UInt32] = { val: NATIVE_HANDLE_BASE, }
+
+///|
+let native_next_region : Ref[UInt32] = { val: REGION_HANDLE_BASE + 1_000_000U, }
+
+///|
 /// Create a `GpuDevice` wrapping `executor`.
 pub fn GpuDevice::new(executor : &GpuExecutor) -> GpuDevice {
-  {
-    executor,
-    next_handle: 1U,
-    next_region: REGION_HANDLE_BASE + 1_000_000U,
-    submit_serial: 0UL,
-  }
+  { executor, submit_serial: 0UL, }
 }
 
 ///|
-fn GpuDevice::alloc_handle(self : GpuDevice) -> UInt32 {
-  let h = self.next_handle
-  self.next_handle = h + 1U
+fn GpuDevice::alloc_handle(_self : GpuDevice) -> UInt32 {
+  let h = native_next_handle.val
+  native_next_handle.val = h + 1U
   h
 }
 
 ///|
-fn GpuDevice::alloc_region(self : GpuDevice) -> UInt32 {
-  let r = self.next_region
-  self.next_region = r + 1U
+fn GpuDevice::alloc_region(_self : GpuDevice) -> UInt32 {
+  let r = native_next_region.val
+  native_next_region.val = r + 1U
   r
 }
 

@@ -5,6 +5,19 @@
 pub const REGION_HANDLE_BASE : UInt32 = 2_000_000
 
 ///|
+/// First object handle of a native `GpuDevice`: above the guest tables of a
+/// `GpuState` (ids from 1) and the region handles, so a guest and native
+/// devices can share one executor. Below 2^31: handles also travel as `Int`.
+pub const NATIVE_HANDLE_BASE : UInt32 = 0x40000000
+
+///|
+/// Whether `handle` names a region (guest regions from `REGION_HANDLE_BASE`,
+/// native ones above them) rather than a texture.
+pub fn is_region_handle(handle : UInt32) -> Bool {
+  handle >= REGION_HANDLE_BASE && handle < NATIVE_HANDLE_BASE
+}
+
+///|
 /// At most this many live regions.
 pub const REGION_SLOT_LIMIT : Int32 = 8
 
