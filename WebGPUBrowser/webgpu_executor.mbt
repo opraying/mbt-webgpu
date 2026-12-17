@@ -334,6 +334,12 @@ fn extract_device_facts(device : @WebGPU.GPUDevice) -> @gpu.DeviceFacts {
 }
 
 ///|
+/// Raw browser `GPUDevice` wrapped by this executor.
+pub fn WebGpuExecutor::raw_device(self : WebGpuExecutor) -> @WebGPU.GPUDevice {
+  self.device
+}
+
+///|
 pub fn WebGpuExecutor::new(device : @WebGPU.GPUDevice) -> WebGpuExecutor {
   let facts = extract_device_facts(device)
   let exec : WebGpuExecutor = {

@@ -119,7 +119,9 @@ pub fn WgpuRuntime::present_region(self : WgpuRuntime, region : UInt32) -> Unit 
   if self.executor.released {
     return
   }
+  self.state.flush_deferred(self.executor)
   self.executor.present_region(region)
+  @webgpu.drain_callbacks() |> ignore
 }
 
 ///|
