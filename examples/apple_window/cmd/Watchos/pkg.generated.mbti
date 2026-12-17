@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "opraying/webgpu_apple_window/watchos"
+package "opraying/webgpu_apple_window/cmd/Watchos"
 
 // Values
 

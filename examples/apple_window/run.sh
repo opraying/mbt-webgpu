@@ -148,12 +148,12 @@ else:
 }
 
 build_and_run_macos() {
-  echo "==> [macOS] Building examples/apple_window/macos (--target native --release)"
+  echo "==> [macOS] Building examples/apple_window/cmd/Macos (--target native --release)"
   (
     cd "${SCRIPT_DIR}"
-    moon build macos --target native --release --deny-warn
+    moon build cmd/Macos --target native --release --deny-warn
   )
-  local bin="${SCRIPT_DIR}/_build/native/release/build/opraying/webgpu_apple_window/macos/macos.exe"
+  local bin="${SCRIPT_DIR}/_build/native/release/build/opraying/webgpu_apple_window/cmd/Macos/Macos.exe"
   if [[ ! -x "${bin}" ]]; then
     echo "error: expected macOS executable at ${bin}" >&2
     exit 1
@@ -222,15 +222,15 @@ build_and_run_ios() {
     echo "error: missing Apple cross-compiler wrapper at ${apple_cc}" >&2
     exit 1
   fi
-  echo "==> [iOS Simulator] Cross-compiling examples/apple_window/ios (ios-aarch64-simulator)"
+  echo "==> [iOS Simulator] Cross-compiling examples/apple_window/cmd/Ios (ios-aarch64-simulator)"
   (
     cd "${SCRIPT_DIR}"
     MOON_CC="${apple_cc}" \
       OBJC2_TARGET="ios-sim" \
       WGPU_TARGET="ios-aarch64-simulator" \
-      moon build ios --target native --target-dir _build/ios-sim --deny-warn
+      moon build cmd/Ios --target native --target-dir _build/ios-sim --deny-warn
   )
-  local bin="${SCRIPT_DIR}/_build/ios-sim/native/debug/build/opraying/webgpu_apple_window/ios/ios.exe"
+  local bin="${SCRIPT_DIR}/_build/ios-sim/native/debug/build/opraying/webgpu_apple_window/cmd/Ios/Ios.exe"
   if [[ ! -x "${bin}" ]]; then
     echo "error: expected iOS Simulator executable at ${bin}" >&2
     exit 1
@@ -437,16 +437,16 @@ build_and_run_visionos() {
     exit 1
   fi
   stage_visionos_sim_wgpu
-  echo "==> [visionOS Simulator] Cross-compiling examples/apple_window/ios (arm64-apple-xros-simulator)"
+  echo "==> [visionOS Simulator] Cross-compiling examples/apple_window/cmd/Ios (arm64-apple-xros-simulator)"
   (
     cd "${SCRIPT_DIR}"
     MOON_CC="${apple_cc}" \
       OBJC2_TARGET="visionos-sim" \
       WGPU_TARGET="ios-aarch64-simulator" \
       WGPU_NATIVE_DIR="${SCRIPT_DIR}/_build/wgpu-xrsim" \
-      moon build ios --target native --target-dir _build/visionos-sim --deny-warn
+      moon build cmd/Ios --target native --target-dir _build/visionos-sim --deny-warn
   )
-  local bin="${SCRIPT_DIR}/_build/visionos-sim/native/debug/build/opraying/webgpu_apple_window/ios/ios.exe"
+  local bin="${SCRIPT_DIR}/_build/visionos-sim/native/debug/build/opraying/webgpu_apple_window/cmd/Ios/Ios.exe"
   if [[ ! -x "${bin}" ]]; then
     echo "error: expected visionOS Simulator executable at ${bin}" >&2
     exit 1
@@ -642,16 +642,16 @@ build_and_run_tvos() {
     exit 1
   fi
   stage_tvos_sim_wgpu
-  echo "==> [tvOS Simulator] Cross-compiling examples/apple_window/ios (arm64-apple-tvos-simulator)"
+  echo "==> [tvOS Simulator] Cross-compiling examples/apple_window/cmd/Ios (arm64-apple-tvos-simulator)"
   (
     cd "${SCRIPT_DIR}"
     MOON_CC="${apple_cc}" \
       OBJC2_TARGET="tvos-sim" \
       WGPU_TARGET="ios-aarch64-simulator" \
       WGPU_NATIVE_DIR="${SCRIPT_DIR}/_build/wgpu-tvsim" \
-      moon build ios --target native --target-dir _build/tvos-sim --deny-warn
+      moon build cmd/Ios --target native --target-dir _build/tvos-sim --deny-warn
   )
-  local bin="${SCRIPT_DIR}/_build/tvos-sim/native/debug/build/opraying/webgpu_apple_window/ios/ios.exe"
+  local bin="${SCRIPT_DIR}/_build/tvos-sim/native/debug/build/opraying/webgpu_apple_window/cmd/Ios/Ios.exe"
   if [[ ! -x "${bin}" ]]; then
     echo "error: expected tvOS Simulator executable at ${bin}" >&2
     exit 1
@@ -947,16 +947,16 @@ else:
 
 build_and_run_watchos() {
   stage_watchos_sim_wgpu
-  echo "==> [watchOS Simulator] Cross-compiling examples/apple_window/watchos (arm64-apple-watchos11.0-simulator)"
+  echo "==> [watchOS Simulator] Cross-compiling examples/apple_window/cmd/Watchos (arm64-apple-watchos11.0-simulator)"
   (
     cd "${SCRIPT_DIR}"
     MOON_CC="${SCRIPT_DIR}/_build/wgpu-wksim/bin/cc" \
       OBJC2_TARGET="watchos-sim" \
       WGPU_TARGET="ios-aarch64-simulator" \
       WGPU_NATIVE_DIR="${SCRIPT_DIR}/_build/wgpu-wksim" \
-      moon build watchos --target native --target-dir _build/watchos-sim --deny-warn
+      moon build cmd/Watchos --target native --target-dir _build/watchos-sim --deny-warn
   )
-  local bin="${SCRIPT_DIR}/_build/watchos-sim/native/debug/build/opraying/webgpu_apple_window/watchos/watchos.exe"
+  local bin="${SCRIPT_DIR}/_build/watchos-sim/native/debug/build/opraying/webgpu_apple_window/cmd/Watchos/Watchos.exe"
   if [[ ! -x "${bin}" ]]; then
     echo "error: expected watchOS Simulator executable at ${bin}" >&2
     exit 1

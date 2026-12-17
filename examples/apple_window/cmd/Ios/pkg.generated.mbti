@@ -1,14 +1,12 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "opraying/webgpu_apple_window/macos"
+package "opraying/webgpu_apple_window/cmd/Ios"
 
 // Values
 
 // Errors
 
 // Types and methods
-type LaunchOpts
-
-type MacDemo
+type IosLiveState
 
 // Type aliases
 
