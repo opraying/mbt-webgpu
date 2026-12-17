@@ -141,6 +141,7 @@ fn WgpuExecutor::query_surface_capabilities(
               formats.push(gf)
             }
           }
+          let formats = canvas_formats_first(formats)
           let present_modes : Array[@gpu.PresentMode] = []
           for pm in caps.present_modes {
             if from_wgpu_present_mode(pm) is Some(gpm) &&
@@ -853,15 +854,20 @@ fn WgpuExecutor::present_staged(
   if width == 0 || height == 0 {
     return
   }
+  // The blit copies the region's bytes verbatim: the source is viewed
+  // through its unorm twin (no sRGB decode), so the target must be the
+  // unorm twin as well — an sRGB swapchain would encode the already
+  // encoded bytes a second time (washed-out, lifted blacks).
+  let preferred = texture_format(unorm_twin(slot.format))
   let format = match surface.config {
-    Some(config) if config.width == width && config.height == height =>
-      config.format
+    Some(config) if config.width == width &&
+      config.height == height &&
+      config.format == preferred => config.format
     _ => {
       let formats = surface.surface
         .get_capabilities(self.adapter)
         .map(fn(c) { c.formats })
         .unwrap_or([])
-      let preferred = texture_format(slot.format)
       let format : @webgpu.TextureFormat = if formats.contains(preferred) {
         preferred
       } else if formats.contains(BGRA8Unorm) || formats.is_empty() {

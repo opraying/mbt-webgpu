@@ -126,6 +126,35 @@ fn unorm_twin(format : @gpu.TextureFormat) -> @gpu.TextureFormat {
 }
 
 ///|
+/// Order surface formats the way WebGPU's `getPreferredCanvasFormat()`
+/// does: the 8-bit non-sRGB canvas formats first (keeping the driver's
+/// relative order), then everything else.
+///
+/// wgpu-core sorts sRGB formats to the front of a surface's capabilities,
+/// so without this `formats[0]` — `GpuDevice::preferred_surface_format`
+/// and the default `get_canvas_context` format — is `bgra8unorm-srgb` on
+/// native while the browser executor hands out `bgra8unorm`. The same
+/// guest shaders (which, like the web, write display-encoded values) are
+/// then gamma-encoded a second time on native only. sRGB stays available
+/// when asked for explicitly or as a view format.
+fn canvas_formats_first(
+  formats : Array[@gpu.TextureFormat],
+) -> Array[@gpu.TextureFormat] {
+  let out : Array[@gpu.TextureFormat] = []
+  for f in formats {
+    if f is (BGRA8Unorm | RGBA8Unorm) {
+      out.push(f)
+    }
+  }
+  for f in formats {
+    if !(f is (BGRA8Unorm | RGBA8Unorm)) {
+      out.push(f)
+    }
+  }
+  out
+}
+
+///|
 fn texture_usage(bits : UInt32) -> @webgpu.TextureUsage {
   @webgpu.TextureUsage(bits.to_uint64())
 }
