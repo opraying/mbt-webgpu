@@ -555,7 +555,7 @@ fn BatchByteWriter::write_f64_le(self : BatchByteWriter, v : Double) -> Unit {
 
 ///|
 fn BatchByteWriter::write_bytes(self : BatchByteWriter, b : Bytes) -> Unit {
-  self.buf.write_bytes(b)
+  self.buf.write_bytesview(b)
 }
 
 ///|
